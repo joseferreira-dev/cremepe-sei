@@ -262,7 +262,7 @@ Itens resolvidos: ~~máscara em `/parados`~~, ~~distorção de gráficos por mas
 ```mermaid
 flowchart TD
     A["process.findUnique"] --> B["consultarProcedimento\n(numero, unidadeAtualId)"]
-    B --> C{"Último andamento mudou\nou lista de andamentos vazia?"}
+    B --> C{"Último andamento ou vínculos mudaram (descrição/dataHora)\nou lista de andamentos vazia?"}
     C -->|"sim"| D["listarUnidades (cache 5min)"]
     D --> E["montarUnidadesParaBusca\n(unidadeSincronizacao → abertas → todas)"]
     E --> F["listarAndamentos por unidade"]

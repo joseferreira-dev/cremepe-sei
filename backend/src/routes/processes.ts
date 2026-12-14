@@ -175,7 +175,7 @@ function unidadesDeHistorico(andamentos: any[]): { id: string; sigla: string; de
   return Array.from(mapa.values());
 }
 
-async function syncProcesso(procId: string): Promise<SyncResult> {
+export async function syncProcesso(procId: string): Promise<SyncResult> {
   const proc = await prisma.process.findUnique({ where: { id: procId } });
   if (!proc) return { status: "error", mensagem: "Processo não encontrado." };
 
@@ -194,12 +194,27 @@ async function syncProcesso(procId: string): Promise<SyncResult> {
   }));
   const unidadesReais = [...unidadesAbertas];
 
+  const ultimoAndamentoAntigoObj = proc.ultimoAndamento ? JSON.parse(proc.ultimoAndamento) : null;
   const ultimoAndamentoNovo = seiData.UltimoAndamento?.Descricao || null;
-  const ultimoAndamentoAntigo = proc.ultimoAndamento
-    ? JSON.parse(proc.ultimoAndamento).descricao
-    : null;
-  const andamentoMudou = ultimoAndamentoNovo !== ultimoAndamentoAntigo;
+  const ultimoAndamentoAntigo = ultimoAndamentoAntigoObj?.descricao ?? null;
+  // Compara também o dataHora: as descrições se repetem ("Conclusão do processo
+  // na unidade" antes e depois) e comparar só a descrição fazia o sync pular a
+  // atualização — ex.: 26.17.000006335-4 perdeu os andamentos de 19/10 e o
+  // anexado 26.17.000011164-2 porque o último andamento tinha a mesma descrição.
+  const andamentoMudou =
+    ultimoAndamentoNovo !== ultimoAndamentoAntigo ||
+    (seiData.UltimoAndamento?.DataHora || null) !== (ultimoAndamentoAntigoObj?.dataHora ?? null);
   const andamentosVazios = !proc.andamentos || JSON.parse(proc.andamentos || "[]").length === 0;
+
+  // Vínculos (relacionados/anexados) podem mudar sem nenhum andamento novo no
+  // processo (ex.: anexação a processo concluído) — compara para não pular a
+  // atualização no retorno "Sem alterações". Mesmo mapeamento gravado abaixo.
+  const mapearVinculos = (lista: any[] | undefined) =>
+    JSON.stringify((lista || []).map((p) => ({ id: p.IdProcedimento, numero: p.ProcedimentoFormatado, tipo: p.TipoProcedimento?.Nome || "" })));
+  const relacionadosNovos = mapearVinculos(seiData.ProcedimentosRelacionados);
+  const anexadosNovos = mapearVinculos(seiData.ProcedimentosAnexados);
+  const vinculosMudaram =
+    relacionadosNovos !== proc.procedimentosRelacionados || anexadosNovos !== proc.procedimentosAnexados;
 
   let andamentosSync: any[] = [];
   let unidadesComDados: string[] = [];
@@ -266,7 +281,7 @@ async function syncProcesso(procId: string): Promise<SyncResult> {
     parentStatusMap,
   );
 
-  if (!andamentoMudou && !paiFinalizado && andamentosSync.length === 0 && concluido === (proc.statusSistema === "finalizado")) {
+  if (!andamentoMudou && !vinculosMudaram && !paiFinalizado && andamentosSync.length === 0 && concluido === (proc.statusSistema === "finalizado")) {
     await prisma.process.update({
       where: { id: proc.id },
       data: { sincronizadoEm: new Date() },
@@ -300,8 +315,8 @@ async function syncProcesso(procId: string): Promise<SyncResult> {
         ? JSON.stringify(andamentosSync.map((a) => ({ id: a.IdAndamento, descricao: a.Descricao, dataHora: a.DataHora, usuario: a.Usuario?.Nome || "", unidade: a.Unidade?.Sigla || "" })))
         : proc.andamentos,
       unidadeSincronizacao: unidadesComDados.length > 0 ? JSON.stringify(unidadesComDados.map((id) => ({ id }))) : proc.unidadeSincronizacao,
-      procedimentosRelacionados: JSON.stringify((seiData.ProcedimentosRelacionados || []).map((p) => ({ id: p.IdProcedimento, numero: p.ProcedimentoFormatado, tipo: p.TipoProcedimento?.Nome || "" }))),
-      procedimentosAnexados: JSON.stringify((seiData.ProcedimentosAnexados || []).map((p) => ({ id: p.IdProcedimento, numero: p.ProcedimentoFormatado, tipo: p.TipoProcedimento?.Nome || "" }))),
+      procedimentosRelacionados: relacionadosNovos,
+      procedimentosAnexados: anexadosNovos,
       ultimoAndamento: seiData.UltimoAndamento ? JSON.stringify({ descricao: seiData.UltimoAndamento.Descricao, dataHora: seiData.UltimoAndamento.DataHora, usuario: seiData.UltimoAndamento.Usuario?.Nome || "", unidade: seiData.UltimoAndamento.Unidade?.Sigla || "" }) : proc.ultimoAndamento,
       buscaNormalizada: montarBuscaNormalizada(dadosPesquisaveis),
       sincronizadoEm: new Date(),
