@@ -5,6 +5,7 @@ import { authMiddleware, adminOnly } from "../middleware/auth.js";
 import { buscarUnidadesDoUsuario, listarUnidades, testarConexao } from "../services/sei.js";
 import { SEI_CONFIG_KEYS, carregarSeiConfig, seiConfig, type SeiConfigEfetiva } from "../config/seiConfig.js";
 import { registrarAuditoria } from "../utils/audit.js";
+import { PAPEIS_VALIDOS, papelValido } from "../utils/validacao.js";
 import { env } from "../config/env.js";
 import { statSync } from "fs";
 import { join } from "path";
@@ -16,8 +17,6 @@ router.use(adminOnly);
 /** Mascara da chave de acesso SEI — nunca devolvida em claro pelo GET. */
 const CHAVE_MASCARADA = "********";
 const SENHA_MINIMA = 8;
-/** Papéis aceitos (fail-closed: qualquer outro valor é rejeitado). */
-const PAPEIS_VALIDOS = ["admin", "analista", "assistente"];
 
 // ---------------------------------------------------------------------------
 // Usuários
@@ -90,7 +89,7 @@ router.post("/usuarios", async (req: Request, res: Response) => {
       return;
     }
 
-    if (role && !PAPEIS_VALIDOS.includes(role)) {
+    if (role && !papelValido(role)) {
       res.status(400).json({ error: `Papel inválido. Use: ${PAPEIS_VALIDOS.join(", ")}.` });
       return;
     }
@@ -188,7 +187,7 @@ router.put("/usuarios/:id", async (req: Request, res: Response) => {
     }
 
     if (role && role !== user.role) {
-      if (!PAPEIS_VALIDOS.includes(role)) {
+      if (!papelValido(role)) {
         res.status(400).json({ error: `Papel inválido. Use: ${PAPEIS_VALIDOS.join(", ")}.` });
         return;
       }

@@ -10,6 +10,7 @@ import { extrairTexto } from "../services/fileExtractor.js";
 import { sugerirEncaminhamento, sugerirPorTipo, aplicarRegraReembolso } from "../services/encaminhamento.js";
 import { CAMPOS_BUSCA, montarBuscaNormalizada, normalizarBusca, tokenizarBusca } from "../services/busca.js";
 import { registrarAuditoria } from "../utils/audit.js";
+import { ehNumeroSeiValido } from "../utils/validacao.js";
 
 const UPLOAD_DIR = join(process.cwd(), "uploads");
 
@@ -115,7 +116,7 @@ interface ProcessoAcesso {
   unidadeAtual: string | null;
 }
 
-function siglasDoProcesso(process: ProcessoAcesso): string[] {
+export function siglasDoProcesso(process: ProcessoAcesso): string[] {
   const processUnidades = JSON.parse(process.unidades || "[]");
   const processUnidadeAtual = process.unidadeAtual ? JSON.parse(process.unidadeAtual) : null;
   return [
@@ -124,7 +125,7 @@ function siglasDoProcesso(process: ProcessoAcesso): string[] {
   ];
 }
 
-function verificarAcessoProcesso(
+export function verificarAcessoProcesso(
   process: ProcessoAcesso,
   userRole: string,
   userUnitSiglas: string[],
@@ -160,7 +161,7 @@ async function permissaoDeAcesso(userId: string, process: ProcessoAcesso) {
  * Aceita tanto o formato bruto do SEI (`{ Unidade: { IdUnidade, Sigla, Descricao } }`)
  * quanto o formato armazenado em `processes.andamentos` (`{ unidade: sigla }`).
  */
-function unidadesDeHistorico(andamentos: any[]): { id: string; sigla: string; descricao: string }[] {
+export function unidadesDeHistorico(andamentos: any[]): { id: string; sigla: string; descricao: string }[] {
   const mapa = new Map<string, { id: string; sigla: string; descricao: string }>();
   for (const a of andamentos) {
     const un = a?.Unidade;
@@ -893,7 +894,7 @@ router.post("/", async (req: Request, res: Response) => {
     // Formato SEI validado antes de qualquer consulta SOAP: o número é
     // interpolado no envelope XML do SEI — uma string livre permitiria injeção
     // XML na requisição autenticada por credencial de serviço.
-    if (!/^\d{2}\.\d{1,3}\.\d{9}-\d$/.test(numeroSei)) {
+    if (!ehNumeroSeiValido(numeroSei)) {
       res.status(400).json({ error: "Número do processo inválido. Formato esperado: 00.00.000000000-0." });
       return;
     }

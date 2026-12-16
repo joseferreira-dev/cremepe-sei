@@ -164,6 +164,7 @@ Para rodar cada um separadamente (como antes), use `pnpm dev` dentro de `backend
 | Script                    | Descrição                                 |
 | ------------------------- | ----------------------------------------- |
 | `pnpm dev`                | Inicia o servidor em modo desenvolvimento |
+| `pnpm test`               | Executa os testes unitários (Vitest)      |
 | `pnpm build`              | Compila o TypeScript para`dist/`          |
 | `pnpm start`              | Executa o build compilado                 |
 | `pnpm prisma migrate dev` | Aplica migrações do banco                 |
@@ -175,8 +176,18 @@ Para rodar cada um separadamente (como antes), use `pnpm dev` dentro de `backend
 | Script         | Descrição                                |
 | -------------- | ---------------------------------------- |
 | `pnpm dev`     | Servidor de desenvolvimento (hot reload) |
+| `pnpm test`    | Executa os testes unitários (Vitest)      |
 | `pnpm build`   | Build de produção para`dist/`            |
 | `pnpm preview` | Serve o build de produção localmente     |
+
+### Testes (Vitest)
+
+```bash
+cd backend  && pnpm test   # 28 testes: validações (numeroSei/papéis), acesso por papel, auth (revalidação do JWT), unidades de histórico, SEI (conclusão/herança/cascata) e regras de encaminhamento
+cd frontend && pnpm test   # 11 testes: Dialog (alert/confirm/errorRetry) e utilitários de data
+```
+
+Os testes são unitários (funções puras, middleware com Prisma mockado, componentes em jsdom) — não dependem de banco nem do SEI.
 
 ## Como acessar
 
