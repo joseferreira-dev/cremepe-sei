@@ -184,7 +184,7 @@ Para rodar cada um separadamente (como antes), use `pnpm dev` dentro de `backend
 
 ```bash
 cd backend  && pnpm test   # 65 testes: validações (numeroSei/papéis/tags), acesso por papel, auth (revalidação do JWT + rota de unidades), unidades de histórico, SEI (conclusão/herança/lotess de andamentos), filtros de listagem, serialização de sync, concorrência e regras de encaminhamento
-cd frontend && pnpm test   # 23 testes: Dialog (alert/confirm/errorRetry), utilitários de data, contrato da API (query strings/erros), guarda de respostas obsoletas e troca de processo em ProcessDetails (C1/C2)
+cd frontend && pnpm test   # 37 testes: Dialog (alert/confirm/errorRetry + substituição sem promise pendurada), datas, contrato da API (query strings/erros/usuário persistido), guarda de respostas obsoletas, troca de processo em ProcessDetails (C1/C2), listagem com erro visível, TagsManager (confirmação/anti duplo clique) e sincronizar-tudo (coleta de ids antes)
 ```
 
 Os testes são unitários (funções puras, middleware com Prisma mockado, componentes em jsdom) — não dependem de banco nem do SEI.

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { listProcesses, listUnidades, type SeiUnidade } from '../api';
+import { listProcesses, listUnidades, listDistinctTipos, type SeiUnidade } from '../api';
 import type { Process, ProcessStatus } from '../types';
 import { formatDataPtBR } from '../utils/date';
 import { useDialog } from './ui/Dialog';
@@ -39,6 +39,7 @@ export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [units, setUnits] = useState<SeiUnidade[]>([]);
   const [tipos, setTipos] = useState<string[]>([]);
   const [typeDialogOpen, setTypeDialogOpen] = useState(false);
@@ -51,10 +52,8 @@ export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo
 
   useEffect(() => {
     listUnidades().then(setUnits).catch(() => setUnits([]));
-    listProcesses({ limit: 500 }).then((res) => {
-      const unique = [...new Set(res.processes.map((p) => p.tipo).filter(Boolean))].sort();
-      setTipos(unique);
-    }).catch(() => {});
+    // Tipos distinct vêm do servidor (não dos 500 primeiros registros).
+    listDistinctTipos().then(setTipos).catch(() => {});
   }, []);
 
   // Número da última requisição: respostas antigas (ex.: troca rápida de aba
@@ -86,8 +85,12 @@ export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo
       setBuscaAmpliada(res.buscaAmpliada);
       setTotal(res.total);
       setTotalPages(res.totalPages || 1);
+      setLoadError(false);
     } catch (e) {
-      if (reqId === requestIdRef.current) setData([]);
+      if (reqId === requestIdRef.current) {
+        setData([]);
+        setLoadError(true); // falha NÃO é "nenhum processo"
+      }
     } finally {
       if (reqId === requestIdRef.current) setLoading(false);
     }
@@ -336,8 +339,12 @@ export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo
                 </tr>
               ) : sorted.length === 0 ? (
                 <tr>
-                  <td colSpan={onlyWithoutResumo ? 5 : 6} className="px-4 py-12 text-center text-gray-400 text-sm">
-                    Nenhum processo encontrado com os filtros aplicados.
+                  <td colSpan={onlyWithoutResumo ? 5 : 6} className="px-4 py-12 text-center text-sm">
+                    {loadError ? (
+                      <span className="text-red-500">Erro ao carregar a listagem. Recarregue a página.</span>
+                    ) : (
+                      <span className="text-gray-400">Nenhum processo encontrado com os filtros aplicados.</span>
+                    )}
                   </td>
                 </tr>
               ) : sorted.map((p) => {

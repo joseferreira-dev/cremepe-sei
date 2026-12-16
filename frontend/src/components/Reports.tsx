@@ -4,6 +4,7 @@ import type { Process, ProcessStatus } from '../types';
 import { listProcesses, listUnidades, registrarExportacao, type SeiUnidade } from '../api';
 import { formatDataPtBR } from '../utils/date';
 import Spinner from './ui/Spinner';
+import { useDialog } from './ui/Dialog';
 import MultiSelectDialog from './ui/MultiSelectDialog';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -163,12 +164,14 @@ const selectCls =
 
 export default function Reports() {
   const navigate = useNavigate();
+  const dialog = useDialog();
   const [draft, setDraft] = useState<ReportFilters>(emptyFilters);
   const [applied, setApplied] = useState<ReportFilters>(emptyFilters);
   const [processes, setProcesses] = useState<Process[]>([]);
   const [units, setUnits] = useState<SeiUnidade[]>([]);
   const [tipos, setTipos] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState(false);
   const [typeDialogOpen, setTypeDialogOpen] = useState(false);
   const [unitDialogOpen, setUnitDialogOpen] = useState(false);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
@@ -191,6 +194,7 @@ export default function Reports() {
     try {
       const items = await fetchAll(filters);
       setProcesses(items);
+      setListError(false);
       setGeneratedAt(new Date().toLocaleString('pt-BR'));
       setTipos((prev) => {
         const set = new Set(prev);
@@ -199,6 +203,7 @@ export default function Reports() {
       });
     } catch {
       setProcesses([]);
+      setListError(true); // falha NÃO é "nenhum processo"
     } finally {
       setLoading(false);
     }
@@ -447,6 +452,8 @@ export default function Reports() {
       });
       doc.save(`relatorio-listagem-${new Date().toISOString().slice(0, 10)}.pdf`);
     auditarExportacao('PDF da listagem de processos');
+    } catch (e: any) {
+      dialog.error(e?.message || 'Erro ao exportar o relatório.');
     } finally {
       setExporting(false);
     }
@@ -590,6 +597,8 @@ export default function Reports() {
       addFooter();
       doc.save(`relatorio-resumo-${new Date().toISOString().slice(0, 10)}.pdf`);
     auditarExportacao('PDF do resumo');
+    } catch (e: any) {
+      dialog.error(e?.message || 'Erro ao exportar o relatório.');
     } finally {
       setExporting(false);
     }
@@ -773,6 +782,8 @@ export default function Reports() {
       a.click();
       URL.revokeObjectURL(url);
       auditarExportacao('XLSX do resumo');
+    } catch (e: any) {
+      dialog.error(e?.message || 'Erro ao exportar o relatório.');
     } finally {
       setExporting(false);
     }
@@ -1010,7 +1021,13 @@ export default function Reports() {
 
               {total === 0 ? (
                 <div className="bg-white rounded-xl border border-gray-100 py-16 text-center">
-                  <p className="text-sm text-gray-500">Nenhum processo corresponde aos filtros aplicados.</p>
+                  <p className="text-sm text-gray-500">
+                    {listError ? (
+                      <span className="text-red-500">Erro ao gerar o relatório. Recarregue a página.</span>
+                    ) : (
+                      'Nenhum processo corresponde aos filtros aplicados.'
+                    )}
+                  </p>
                   <button
                     onClick={() => { clearDraft(); generate(emptyFilters); }}
                     className="mt-3 text-xs font-medium hover:underline"

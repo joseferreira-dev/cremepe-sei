@@ -74,6 +74,7 @@ export default function Dashboard() {
   const [dateFrom, setDateFrom] = useState(defaultFrom);
   const [dateTo, setDateTo] = useState('');
   const [stalledCount, setStalledCount] = useState<number | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   // Guarda de resposta obsoleta: trocas rápidas de período/aba não deixam uma
   // resposta antiga (fetchAll paginado, lento) sobrescrever o período novo.
@@ -84,8 +85,16 @@ export default function Dashboard() {
     const rodada = guarda.proxima();
     setLoading(true);
     fetchAll(dateFrom, dateTo)
-      .then((ps) => { if (guarda.vigente(rodada)) setProcesses(ps); })
-      .catch(() => { if (guarda.vigente(rodada)) setProcesses([]); })
+      .then((ps) => {
+        if (!guarda.vigente(rodada)) return;
+        setProcesses(ps);
+        setLoadError(false);
+      })
+      .catch(() => {
+        if (!guarda.vigente(rodada)) return;
+        setProcesses([]);
+        setLoadError(true); // falha NÃO é "nenhum processo no período"
+      })
       .finally(() => { if (guarda.vigente(rodada)) setLoading(false); });
   }, [dateFrom, dateTo, guarda]);
 
@@ -399,7 +408,13 @@ export default function Dashboard() {
                   );
                 })}
                 {recent.length === 0 && (
-                  <p className="text-sm text-gray-400 text-center py-4">Nenhum processo encontrado no período.</p>
+                  <p className="text-sm text-gray-400 text-center py-4">
+                    {loadError ? (
+                      <span className="text-red-500">Erro ao carregar os dados. Recarregue a página.</span>
+                    ) : (
+                      'Nenhum processo encontrado no período.'
+                    )}
+                  </p>
                 )}
               </div>
             </div>

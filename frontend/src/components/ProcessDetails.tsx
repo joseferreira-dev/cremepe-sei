@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import type { User, Process, ProcessStatus, Annotation, Tag } from '../types';
-import { getProcess, listAnnotations, createAnnotation, updateAnnotation, deleteAnnotation, syncProcess, updateProcess, generateSummary, saveSummary, getResumoFonte, listTags, deleteProcess, findProcessByNumero, createProcess, listProcessosPai, registrarExportacao, type ProcessoPai } from '../api';
+import type { User, Process, ProcessStatus, Annotation } from '../types';
+import { getProcess, listAnnotations, createAnnotation, updateAnnotation, deleteAnnotation, syncProcess, generateSummary, saveSummary, getResumoFonte, deleteProcess, findProcessByNumero, createProcess, listProcessosPai, registrarExportacao, type ProcessoPai } from '../api';
 import { formatDataPtBR } from '../utils/date';
 import { cleanSeiText } from '../utils/text';
 import { criarGuardaResposta } from '../utils/staleGuard';
@@ -86,7 +86,7 @@ export default function ProcessDetails({ user }: Props) {
   const [newAnnotation, setNewAnnotation] = useState('');
   const [editingAnnotation, setEditingAnnotation] = useState<Annotation | null>(null);
   const [editAnnotationText, setEditAnnotationText] = useState('');
-  const [availTags, setAvailTags] = useState<Tag[]>([]);
+  const [savingAnnotation, setSavingAnnotation] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [resumoManualText, setResumoManualText] = useState('');
@@ -104,8 +104,6 @@ export default function ProcessDetails({ user }: Props) {
   const [editResumoText, setEditResumoText] = useState('');
   const [savingEditResumo, setSavingEditResumo] = useState(false);
   const [syncLoading, setSyncLoading] = useState(false);
-  const [statusError, setStatusError] = useState('');
-  const [statusSaving, setStatusSaving] = useState(false);
   const [processosPai, setProcessosPai] = useState<ProcessoPai[]>([]);
   /** Número do processo relacionado que está sendo importado (clique → cadastro no SEI). */
   const [importingNumero, setImportingNumero] = useState<string | null>(null);
@@ -144,6 +142,7 @@ export default function ProcessDetails({ user }: Props) {
     setSyncLoading(false);
     setSavingResume(false);
     setSavingEditResumo(false);
+    setSavingAnnotation(false);
     setImportingNumero(null);
 
     if (!processId) { setNotFound(true); return; }
@@ -160,7 +159,6 @@ export default function ProcessDetails({ user }: Props) {
     listAnnotations(processId)
       .then((a) => { if (vigente()) setAnnotations(Array.isArray(a) ? a : []); })
       .catch(() => {});
-    listTags().then((t) => setAvailTags(t)).catch(() => {});
     listProcessosPai(processId)
       .then((ps) => { if (vigente()) setProcessosPai(ps); })
       .catch(() => {});
@@ -180,8 +178,9 @@ export default function ProcessDetails({ user }: Props) {
   const cfg = statusConfig[process.status];
 
   const handleAddAnnotation = async () => {
-    if (!newAnnotation.trim() || !process) return;
+    if (!newAnnotation.trim() || !process || savingAnnotation) return; // guarda anti duplo clique
     const rodada = guarda.atual();
+    setSavingAnnotation(true);
     try {
       const ann = await createAnnotation(process.id, newAnnotation);
       if (!guarda.vigente(rodada)) return;
@@ -189,6 +188,8 @@ export default function ProcessDetails({ user }: Props) {
       setNewAnnotation('');
     } catch (e: any) {
       if (guarda.vigente(rodada)) dialog.error(e?.message || 'Erro ao salvar anotação.');
+    } finally {
+      if (guarda.vigente(rodada)) setSavingAnnotation(false);
     }
   };
 
@@ -350,35 +351,6 @@ export default function ProcessDetails({ user }: Props) {
       navigate('/processos');
     } catch (e: any) {
       dialog.error(e?.message || 'Erro ao excluir processo.');
-    }
-  };
-
-  const handleStatusToggle = async () => {
-    if (!process) return;
-    setStatusSaving(true);
-    setStatusError('');
-    try {
-      const nextStatus = process.status === 'finalizado' ? 'em_andamento' : 'finalizado';
-      await updateProcess(process.id, { statusSistema: nextStatus });
-      await getProcess(process.id).then(setProcess);
-    } catch (e: any) {
-      setStatusError(e?.message || 'Erro ao atualizar status.');
-    } finally {
-      setStatusSaving(false);
-    }
-  };
-
-  const handleToggleTag = async (tagId: string) => {
-    if (!process) return;
-    const currentIds = process.tags.map((t) => t.id);
-    const nextIds = currentIds.includes(tagId)
-      ? currentIds.filter((id) => id !== tagId)
-      : [...currentIds, tagId];
-    try {
-      await updateProcess(process.id, { tagIds: nextIds });
-      await getProcess(process.id).then(setProcess);
-    } catch (e: any) {
-      dialog.error(e?.message || 'Erro ao atualizar tags.');
     }
   };
 
@@ -784,7 +756,7 @@ export default function ProcessDetails({ user }: Props) {
               </>
           </div>
         </div>
-        {statusError && <p className="text-red-600 text-sm mt-2">{statusError}</p>}
+        {syncLoading && <p className="text-gray-400 text-sm mt-2">Sincronizando com o SEI…</p>}
       </div>
 
       <>
@@ -961,11 +933,11 @@ export default function ProcessDetails({ user }: Props) {
                 <div className="flex justify-end mt-2">
                   <button
                     onClick={handleAddAnnotation}
-                    disabled={!newAnnotation.trim()}
+                    disabled={!newAnnotation.trim() || savingAnnotation}
                     className="px-4 py-2 text-sm font-medium text-white rounded-lg disabled:opacity-50 transition-opacity"
                     style={{ background: '#009C60' }}
                   >
-                    Salvar Anotação
+                    {savingAnnotation ? 'Salvando…' : 'Salvar Anotação'}
                   </button>
                 </div>
               </div>

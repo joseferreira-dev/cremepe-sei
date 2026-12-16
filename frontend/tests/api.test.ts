@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { listProcesses } from "../src/api";
+import { listProcesses, fetchMe, updateProfile, listDistinctTipos } from "../src/api";
 
 const fetchMock = vi.fn();
 vi.stubGlobal("fetch", fetchMock);
@@ -14,7 +14,10 @@ function resposta(body: unknown, status = 200) {
 
 const base = { processes: [], pagination: { page: 1, limit: 10, total: 0, totalPages: 0 }, buscaAmpliada: false };
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+});
 
 describe("listProcesses — contrato da query string", () => {
   it("multi-tipo vai como lista separada por vírgula (paginação no servidor)", async () => {
@@ -63,5 +66,40 @@ describe("listProcesses — contrato da query string", () => {
     await expect(listProcesses()).rejects.toMatchObject({ status: 401 });
     expect(ouvinte).toHaveBeenCalledTimes(1);
     window.removeEventListener("cremepe-unauthorized", ouvinte);
+  });
+});
+
+describe("M6: usuário do localStorage sempre atualizado", () => {
+  it("fetchMe persiste o usuário devolvido pela API", async () => {
+    fetchMock.mockResolvedValue(
+      resposta({ id: "u1", name: "Nome Atualizado", email: "a@b", role: "analista" }),
+    );
+    const u = await fetchMe();
+    expect(u.name).toBe("Nome Atualizado");
+    expect(JSON.parse(localStorage.getItem("cremepe_user")!)).toMatchObject({
+      name: "Nome Atualizado",
+      role: "analista",
+    });
+  });
+
+  it("updateProfile persiste o nome alterado", async () => {
+    fetchMock.mockResolvedValue(resposta({ id: "u1", name: "Nome Novo", email: "a@b", role: "admin" }));
+    const u = await updateProfile({ name: "Nome Novo" });
+    expect(u.name).toBe("Nome Novo");
+    expect(JSON.parse(localStorage.getItem("cremepe_user")!)).toMatchObject({ name: "Nome Novo" });
+  });
+});
+
+describe("listDistinctTipos (L4)", () => {
+  it("consulta distinct=tipo no servidor e devolve a lista", async () => {
+    fetchMock.mockResolvedValue(resposta({ tipos: ["A", "B"] }));
+    const tipos = await listDistinctTipos();
+    expect(tipos).toEqual(["A", "B"]);
+    expect(String(fetchMock.mock.calls[0][0])).toContain("distinct=tipo");
+  });
+
+  it("resposta sem tipos devolve lista vazia", async () => {
+    fetchMock.mockResolvedValue(resposta({}));
+    await expect(listDistinctTipos()).resolves.toEqual([]);
   });
 });

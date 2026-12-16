@@ -36,6 +36,13 @@ const roleLabels: Record<string, string> = {
   analista: 'Analista',
 };
 
+/** Primeiro + último nome; nome único não é repetido ("Maria Maria"). */
+function nomeExibicao(nome: string): string {
+  const partes = nome.trim().split(/\s+/).filter(Boolean);
+  if (partes.length <= 1) return partes[0] ?? '';
+  return `${partes[0]} ${partes[partes.length - 1]}`;
+}
+
 interface Props {
   user: User;
   currentPage: string;
@@ -116,7 +123,7 @@ export default function Layout({ user, currentPage, onLogout, children }: Props)
               {user.name.split(' ').map((n) => n[0]).slice(0, 2).join('')}
             </div>
             <div className="overflow-hidden">
-              <p className="text-white text-xs font-medium truncate">{user.name.split(' ')[0]} {user.name.split(' ').slice(-1)[0]}</p>
+              <p className="text-white text-xs font-medium truncate">{nomeExibicao(user.name)}</p>
               <p className="text-green-400 text-xs">{roleLabels[user.role]}</p>
             </div>
           </button>

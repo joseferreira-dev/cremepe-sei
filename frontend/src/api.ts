@@ -93,7 +93,9 @@ export async function login(
 }
 
 export async function fetchMe(): Promise<User> {
-  return request<User>('/autenticacao/usuario-atual');
+  const user = await request<User>('/autenticacao/usuario-atual');
+  storeUser(user); // mantém o localStorage fresco (nome/papel valem ao recarregar)
+  return user;
 }
 
 export async function logout(): Promise<{ message: string }> {
@@ -105,11 +107,13 @@ export async function fetchProfile(): Promise<User & { units: UserUnit[] }> {
 }
 
 export async function updateProfile(data: { name: string }): Promise<User> {
-  return request<User>('/autenticacao/perfil', {
+  const user = await request<User>('/autenticacao/perfil', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
+  storeUser(user); // nome alterado reflete na UI mesmo após reload
+  return user;
 }
 
 export async function alterarSenha(data: { currentPassword: string; newPassword: string }): Promise<{ message: string }> {
@@ -239,6 +243,12 @@ export async function listProcesses(params: {
     totalPages: data.pagination?.totalPages ?? 1,
     buscaAmpliada: data.buscaAmpliada === true,
   };
+}
+
+/** Tipos distintos para as opções do filtro (via `distinct=tipo` no servidor). */
+export async function listDistinctTipos(): Promise<string[]> {
+  const data = await request<{ tipos: string[] }>('/processos?distinct=tipo');
+  return data.tipos || [];
 }
 
 export interface StalledProcess {

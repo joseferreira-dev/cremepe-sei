@@ -23,7 +23,7 @@ vi.mock("../src/api", () => ({
 
 import ProcessDetails from "../src/components/ProcessDetails";
 import { DialogProvider } from "../src/components/ui/Dialog";
-import { getProcess, listAnnotations, listTags, listProcessosPai, generateSummary } from "../src/api";
+import { getProcess, listAnnotations, listProcessosPai, generateSummary, createAnnotation } from "../src/api";
 import type { Process, User } from "../src/types";
 
 const user = {
@@ -104,7 +104,6 @@ const ausente = (numero: string) => expect(screen.queryAllByText(numero)).toHave
 beforeEach(() => {
   vi.clearAllMocks();
   (listAnnotations as any).mockResolvedValue([]);
-  (listTags as any).mockResolvedValue([]);
   (listProcessosPai as any).mockResolvedValue([]);
 });
 
@@ -184,5 +183,32 @@ describe("ProcessDetails — troca de processo (C1/C2)", () => {
 
     expect(screen.queryByText("Gerar Resumo com IA")).toBeNull();
     expect(screen.queryByText("rascunho digitado em A")).toBeNull();
+  });
+
+  it("M4: 'Salvar Anotação' com duplo clique cria UMA anotação", async () => {
+    (getProcess as any).mockImplementation((id: string) =>
+      Promise.resolve(processo(id === "aaa" ? NUM_A : NUM_B, "Resumo")),
+    );
+    let confirmar!: (v: unknown) => void;
+    (createAnnotation as any).mockImplementation(
+      () => new Promise((res) => { confirmar = res; }),
+    );
+
+    renderDetalhe();
+    await presente(NUM_A);
+
+    fireEvent.change(
+      screen.getByPlaceholderText("Digite uma anotação, observação ou sugestão de encaminhamento…"),
+      { target: { value: "nova anotação" } },
+    );
+    const botao = screen.getByRole("button", { name: "Salvar Anotação" });
+    fireEvent.click(botao);
+    fireEvent.click(botao); // segundo clique cai no botão desabilitado/guarda
+
+    expect((createAnnotation as any).mock.calls.length).toBe(1);
+
+    confirmar({ id: "ann1", processId: "aaa", userId: "u1", userName: "A", content: "nova anotação", createdAt: "" });
+    await screen.findByText("nova anotação");
+    expect((createAnnotation as any).mock.calls.length).toBe(1);
   });
 });

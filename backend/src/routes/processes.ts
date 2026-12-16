@@ -418,6 +418,7 @@ router.get("/", async (req: Request, res: Response) => {
       dateTo = "",
       sort = "createdAt",
       dir = "desc",
+      distinct = "",
     } = req.query as Record<string, string>;
 
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
@@ -563,6 +564,14 @@ router.get("/", async (req: Request, res: Response) => {
           }
         }
       }
+    }
+
+    // Opções de filtro: tipos distintos do conjunto já filtrado (ACL + filtros).
+    // Resposta enxuta — não pagina nem monta os processos.
+    if (distinct === "tipo") {
+      const grupos = await prisma.process.groupBy({ by: ["tipo"], where, orderBy: { tipo: "asc" } });
+      res.json({ tipos: grupos.map((g) => g.tipo).filter((t): t is string => !!t) });
+      return;
     }
 
     const orderBy: any = {};

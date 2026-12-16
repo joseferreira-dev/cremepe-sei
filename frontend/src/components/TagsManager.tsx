@@ -9,22 +9,28 @@ export default function TagsManager() {
   const dialog = useDialog();
   const [tags, setTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editingTag, setEditingTag] = useState<Tag | null>(null);
   const [name, setName] = useState('');
   const [color, setColor] = useState('#009C60');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    listTags().then((t) => setTags(t)).catch(() => {}).finally(() => setLoading(false));
+    listTags()
+      .then((t) => { setTags(t); setLoadError(false); })
+      .catch(() => setLoadError(true))
+      .finally(() => setLoading(false));
   }, []);
 
   const openCreate = () => { setEditingTag(null); setName(''); setColor('#009C60'); setError(''); setShowModal(true); };
   const openEdit = (t: Tag) => { setEditingTag(t); setName(t.name); setColor(t.color); setError(''); setShowModal(true); };
 
   const handleSave = async () => {
-    if (!name.trim()) return;
+    if (!name.trim() || saving) return; // guarda contra duplo clique
     setError('');
+    setSaving(true);
     try {
       if (editingTag) {
         const updated = await updateTag(editingTag.id, name, color);
@@ -36,10 +42,14 @@ export default function TagsManager() {
       setShowModal(false);
     } catch (e: any) {
       setError(e?.message || 'Erro ao salvar tag.');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleDelete = async (id: string) => {
+    const ok = await dialog.confirm('Tem certeza que deseja excluir esta tag?');
+    if (!ok) return;
     try {
       await deleteTag(id);
       setTags(tags.filter((t) => t.id !== id));
@@ -81,6 +91,7 @@ export default function TagsManager() {
             <div className="flex items-center gap-1">
               <button
                 onClick={() => openEdit(t)}
+                title="Editar tag"
                 className="p-2 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
@@ -89,6 +100,7 @@ export default function TagsManager() {
               </button>
               <button
                 onClick={() => handleDelete(t.id)}
+                title="Excluir tag"
                 className="p-2 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
@@ -100,7 +112,9 @@ export default function TagsManager() {
         ))}
         {tags.length === 0 && (
           <div className="px-5 py-12 text-center text-gray-400 text-sm">
-            {loading ? 'Carregando tags…' : 'Nenhuma tag criada ainda.'}
+            {loadError
+              ? <span className="text-red-500">Erro ao carregar as tags. Recarregue a página.</span>
+              : loading ? 'Carregando tags…' : 'Nenhuma tag criada ainda.'}
           </div>
         )}
       </div>
@@ -175,11 +189,11 @@ export default function TagsManager() {
               </button>
               <button
                 onClick={handleSave}
-                disabled={!name.trim()}
+                disabled={!name.trim() || saving}
                 className="flex-1 py-2 text-white rounded-lg text-sm font-medium disabled:opacity-50"
                 style={{ background: '#009C60' }}
               >
-                {editingTag ? 'Salvar' : 'Criar Tag'}
+                {saving ? 'Salvando…' : editingTag ? 'Salvar' : 'Criar Tag'}
               </button>
             </div>
           </div>

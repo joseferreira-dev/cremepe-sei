@@ -16,17 +16,19 @@ function Probe() {
       <button onClick={() => { promessa = dialog.errorRetry("Falhou de novo", "Erro"); }}>abrir-retry</button>
       <button onClick={() => { promessa = dialog.confirm("Apagar isto?"); }}>abrir-confirm</button>
       <button onClick={() => { promessa = dialog.alert("Só aviso"); }}>abrir-alert</button>
+      <button onClick={() => { promessa = dialog.confirm("Primeiro diálogo"); void dialog.alert("Segundo diálogo"); }}>abrir-dois</button>
     </div>
   );
 }
 
-function abrir(tipo: "retry" | "confirm" | "alert") {
+function abrir(tipo: "retry" | "confirm" | "alert" | "dois") {
   const r = render(
     <DialogProvider>
       <Probe />
     </DialogProvider>,
   );
-  const rotulo = tipo === "retry" ? "abrir-retry" : tipo === "confirm" ? "abrir-confirm" : "abrir-alert";
+  const rotulo =
+    tipo === "retry" ? "abrir-retry" : tipo === "confirm" ? "abrir-confirm" : tipo === "alert" ? "abrir-alert" : "abrir-dois";
   fireEvent.click(screen.getByText(rotulo));
   return r;
 }
@@ -76,5 +78,13 @@ describe("Dialog", () => {
     expect(screen.queryByText("Cancelar")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "OK" }));
     await expect(promessa!).resolves.toBeUndefined();
+  });
+
+  it("M2: abrir novo diálogo substitui o anterior — o promise antigo resolve false (nunca fica pendurado)", async () => {
+    abrir("dois");
+    // o confirm foi substituído pelo alert
+    expect(screen.queryByText("Primeiro diálogo")).toBeNull();
+    expect(screen.getByText("Segundo diálogo")).toBeTruthy();
+    await expect(promessa!).resolves.toBe(false);
   });
 });

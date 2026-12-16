@@ -41,15 +41,17 @@ export function useDialog(): OpenDialog {
 }
 
 export function DialogProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<
-    (DialogOptions & { resolve: (v: boolean) => void }) | null
-  >(null);
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  const [state, setState] = useState<DialogOptions | null>(null);
+  // Resolver do diálogo atualmente aberto. Um novo `open` enquanto outro está
+  // pendurado resolve o anterior como `false` (cancelado) — nenhum handler
+  // fica esperando uma promise que jamais sera resolvida.
+  const resolverRef = useRef<((v: boolean) => void) | null>(null);
 
   const open = useCallback((options: DialogOptions): Promise<boolean> => {
     return new Promise<boolean>((resolve) => {
-      setState({ ...options, resolve });
+      resolverRef.current?.(false);
+      resolverRef.current = resolve;
+      setState(options);
     });
   }, []);
 
@@ -88,7 +90,8 @@ export function DialogProvider({ children }: { children: ReactNode }) {
   );
 
   const close = (result: boolean) => {
-    stateRef.current?.resolve?.(result);
+    resolverRef.current?.(result);
+    resolverRef.current = null;
     setState(null);
   };
 
@@ -127,7 +130,7 @@ function DialogSurface({
   state,
   onClose,
 }: {
-  state: (DialogOptions & { resolve: (v: boolean) => void }) | null;
+  state: DialogOptions | null;
   onClose: (result: boolean) => void;
 }) {
   if (!state) return null;

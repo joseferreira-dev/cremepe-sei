@@ -296,7 +296,7 @@ flowchart TD
 ### 6.4 Tela `/sincronizacao` (SyncPage)
 
 - Filtros: busca, status (padrão **em andamento**), unidades (multi), tipo (multi), nível de acesso, período, "sem andamentos"; contadores de em-andamento/finalizados com os mesmos filtros.
-- **Sincronizar todos**: pagina `GET /processos` com `limit: 500` (demais filtros aplicados) até acabar; envia os IDs em **sub-lotes de 5** (`syncBatch`), com barra de progresso (feito/total); ao final, diálogo de resultado e recarga da lista.
+- **Sincronizar todos**: **coleta primeiro** todos os IDs paginando `GET /processos` com `limit: 500` (demais filtros aplicados) e só então sincroniza a lista congelada em **sub-lotes de 5** (`syncBatch`) — sincronizar durante a paginação mudaria o status das linhas e pularia processos; barra de progresso (feito/total) e, ao final, diálogo de resultado (**contando sincronizados, pulados e falhas à parte**) e recarga da lista.
 - **Sincronizar** (linha): `POST /processos/:id/sincronizar` individual.
 - Clique no número navega para `/processo/:id`.
 
@@ -449,6 +449,7 @@ O detalhe do processo traz limite inicial de anotações visíveis com "Mostrar 
 | `nivelAcesso`         | Igualdade exata                                                                             |
 | `dateFrom`, `dateTo`  | Filtro sobre `dataAutuacao` (formato `DD/MM/AAAA` convertido para comparar com `YYYY-MM-DD`) |
 | `sort`, `dir`         | `numeroSei`, `especificacao`, `dataAutuacao`, `createdAt`                                   |
+| `distinct=tipo`       | Resposta enxuta `{ tipos: [...] }` — tipos distintos do conjunto já filtrado (opções do filtro) |
 
 Aplicação de permissão na listagem: assistente intersecta com suas unidades (sem unidades → `"__NO_ACCESS__"`); **analista e admin recebem os mesmos objetos completos** — o mascaramento (`acessoRestrito`) foi **removido do sistema**.
 

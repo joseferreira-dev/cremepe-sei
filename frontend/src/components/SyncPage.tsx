@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { listProcesses, syncBatch, syncProcess, listUnidades, type SeiUnidade } from '../api';
+import { listProcesses, syncBatch, syncProcess, listUnidades, listDistinctTipos, type SeiUnidade } from '../api';
 import type { Process, User } from '../types';
 import { formatDataPtBR } from '../utils/date';
 import { criarGuardaResposta } from '../utils/staleGuard';
@@ -38,6 +38,7 @@ export default function SyncPage({ user }: { user: User }) {
   const [perPage, setPerPage] = useState(10);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
   const [syncProgress, setSyncProgress] = useState<{ done: number; total: number } | null>(null);
   const [syncingId, setSyncingId] = useState<string | null>(null);
@@ -63,10 +64,8 @@ export default function SyncPage({ user }: { user: User }) {
 
   useEffect(() => {
     listUnidades().then(setUnits).catch(() => setUnits([]));
-    listProcesses({ limit: 500 }).then((res) => {
-      const unique = [...new Set(res.processes.map((p) => p.tipo).filter(Boolean))].sort();
-      setTipos(unique);
-    }).catch(() => {});
+    // Tipos distinct vêm do servidor (não dos 500 primeiros registros).
+    listDistinctTipos().then(setTipos).catch(() => {});
   }, []);
 
   const load = useCallback(async () => {
@@ -99,8 +98,12 @@ export default function SyncPage({ user }: { user: User }) {
       setTotalPages(res.totalPages || 1);
       setTotalAndamento(resAndamento.total);
       setTotalConcluidos(resConcluidos.total);
+      setLoadError(false);
     } catch {
-      if (guarda.vigente(rodada)) setProcesses([]);
+      if (guarda.vigente(rodada)) {
+        setProcesses([]);
+        setLoadError(true); // erro NÃO é "sem dados" — mostra a falha
+      }
     } finally {
       if (guarda.vigente(rodada)) setLoading(false);
     }
@@ -120,6 +123,11 @@ export default function SyncPage({ user }: { user: User }) {
     let pulados = 0;
     let sincronizados = 0;
     try {
+      // Fase 1: coleta TODOS os ids com os filtros atuais ANTES de sincronizar.
+      // Sincronizar durante a paginação mudaria o status das linhas (um
+      // finalizado sai do filtro padrão 'em_andamento') e deslocaria o salto —
+      // processos seriam pulados silenciosamente.
+      const idsAlvo: string[] = [];
       let pageToFetch = 1;
       let hasMore = true;
       while (hasMore) {
@@ -135,23 +143,24 @@ export default function SyncPage({ user }: { user: User }) {
           dateFrom: dateFrom || undefined,
           dateTo: dateTo || undefined,
         });
-        const sindicaveis = allRes.processes;
-        const ids = sindicaveis.map((p) => p.id);
-        const SUB_LOTE = 5;
-        for (let i = 0; i < ids.length; i += SUB_LOTE) {
-          const subLote = ids.slice(i, i + SUB_LOTE);
-          const result = await syncBatch(subLote);
-          // "skipped" (ex.: finalizado sem permissão) NÃO é sucesso nem falha —
-          // é contado à parte para a mensagem final não mentir.
-          for (const r of result.results) {
-            if (r.status === 'error') erros++;
-            else if (r.status === 'skipped') pulados++;
-            else sincronizados++;
-          }
-          setSyncProgress({ done: sincronizados + pulados + erros, total });
-        }
-        hasMore = sindicaveis.length === 500;
+        idsAlvo.push(...allRes.processes.map((p) => p.id));
+        hasMore = allRes.processes.length === 500;
         pageToFetch++;
+      }
+      setSyncProgress({ done: 0, total: idsAlvo.length });
+
+      // Fase 2: sincroniza a lista congelada em sub-lotes
+      const SUB_LOTE = 5;
+      for (let i = 0; i < idsAlvo.length; i += SUB_LOTE) {
+        const result = await syncBatch(idsAlvo.slice(i, i + SUB_LOTE));
+        // "skipped" (ex.: finalizado sem permissão) NÃO é sucesso nem falha —
+        // é contado à parte para a mensagem final não mentir.
+        for (const r of result.results) {
+          if (r.status === 'error') erros++;
+          else if (r.status === 'skipped') pulados++;
+          else sincronizados++;
+        }
+        setSyncProgress({ done: sincronizados + pulados + erros, total: idsAlvo.length });
       }
       const partes = [`${sincronizados} sincronizado(s)`];
       if (pulados > 0) partes.push(`${pulados} pulado(s)`);
@@ -394,8 +403,12 @@ export default function SyncPage({ user }: { user: User }) {
                 </tr>
               ) : processes.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-12 text-center text-gray-400 text-sm">
-                    Nenhum processo encontrado com os filtros aplicados.
+                  <td colSpan={5} className="px-4 py-12 text-center text-sm">
+                    {loadError ? (
+                      <span className="text-red-500">Erro ao carregar a listagem. Recarregue a página.</span>
+                    ) : (
+                      <span className="text-gray-400">Nenhum processo encontrado com os filtros aplicados.</span>
+                    )}
                   </td>
                 </tr>
               ) : processes.map((p) => {
