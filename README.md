@@ -183,7 +183,7 @@ Para rodar cada um separadamente (como antes), use `pnpm dev` dentro de `backend
 ### Testes (Vitest)
 
 ```bash
-cd backend  && pnpm test   # 28 testes: validações (numeroSei/papéis), acesso por papel, auth (revalidação do JWT), unidades de histórico, SEI (conclusão/herança/cascata) e regras de encaminhamento
+cd backend  && pnpm test   # 65 testes: validações (numeroSei/papéis/tags), acesso por papel, auth (revalidação do JWT + rota de unidades), unidades de histórico, SEI (conclusão/herança/lotess de andamentos), filtros de listagem, serialização de sync, concorrência e regras de encaminhamento
 cd frontend && pnpm test   # 11 testes: Dialog (alert/confirm/errorRetry) e utilitários de data
 ```
 

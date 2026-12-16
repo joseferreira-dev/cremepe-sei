@@ -10,7 +10,8 @@ import { extrairTexto } from "../services/fileExtractor.js";
 import { sugerirEncaminhamento, sugerirPorTipo, aplicarRegraReembolso } from "../services/encaminhamento.js";
 import { CAMPOS_BUSCA, montarBuscaNormalizada, normalizarBusca, tokenizarBusca } from "../services/busca.js";
 import { registrarAuditoria } from "../utils/audit.js";
-import { ehNumeroSeiValido } from "../utils/validacao.js";
+import { ehNumeroSeiValido, normalizarTagIds } from "../utils/validacao.js";
+import { criarSerializador } from "../utils/concorrencia.js";
 
 const UPLOAD_DIR = join(process.cwd(), "uploads");
 
@@ -179,7 +180,63 @@ export function unidadesDeHistorico(andamentos: any[]): { id: string; sigla: str
   return Array.from(mapa.values());
 }
 
-export async function syncProcesso(procId: string): Promise<SyncResult> {
+/**
+ * Aplica os filtros `andamentos=0` (processo SEM andamentos) e `documentos=0`
+ * (sem menção a "Documento") ao where da listagem. Combinados, as DUAS
+ * condições precisam valer — antes, a condição `andamentos = "[]"` era apagada
+ * e só a de documentos valia, devolvendo processos COM andamentos.
+ * (andamentos é String não-nullable no schema: NULL nunca existe no banco.)
+ */
+export function aplicarFiltrosAndamentosDocumentos(
+  where: Record<string, any>,
+  andamentos: string | undefined,
+  documentos: string | undefined,
+): void {
+  if (andamentos === "0") where.andamentos = "[]";
+  if (documentos !== "0") return;
+
+  const filtroDocumentos = { not: { contains: "Documento" } };
+  if (where.andamentos !== undefined) {
+    where.AND = [
+      ...(where.AND || []),
+      { andamentos: where.andamentos },
+      { andamentos: filtroDocumentos },
+    ];
+    delete where.andamentos;
+  } else {
+    where.andamentos = filtroDocumentos;
+  }
+}
+
+/**
+ * Decide se a sincronização pode pular a atualização ("Sem alterações").
+ *
+ * A reabertura por herança reversa (processo aberto anexa este número) é
+ * devida apenas quando o filho NÃO está concluído — e nesse caso
+ * `concluido !== statusFinalizado` já impede o pulo (o update roda e reabre).
+ * Com o filho concluído, o status permanece `finalizado` mesmo com pai aberto
+ * (DOCS §status: "finalizado se concluído ou pai finalizado; senão... reabre").
+ */
+export function syncSemAlteracoes(p: {
+  andamentoMudou: boolean;
+  vinculosMudaram: boolean;
+  paiFinalizado: boolean;
+  andamentosNovos: boolean;
+  concluido: boolean;
+  statusFinalizado: boolean;
+}): boolean {
+  if (p.andamentoMudou || p.vinculosMudaram || p.paiFinalizado || p.andamentosNovos) return false;
+  return p.concluido === p.statusFinalizado;
+}
+
+/** Sincronizações do mesmo processo são serializadas (sem execução concorrente). */
+const executarSyncSerializado = criarSerializador();
+
+export function syncProcesso(procId: string): Promise<SyncResult> {
+  return executarSyncSerializado(procId, () => executaSyncProcesso(procId));
+}
+
+async function executaSyncProcesso(procId: string): Promise<SyncResult> {
   const proc = await prisma.process.findUnique({ where: { id: procId } });
   if (!proc) return { status: "error", mensagem: "Processo não encontrado." };
 
@@ -230,9 +287,15 @@ export async function syncProcesso(procId: string): Promise<SyncResult> {
 
     if (unidadesParaBuscar.length > 0) {
       try {
-        andamentosSync = await listarAndamentos(proc.numeroSei, unidadesParaBuscar);
-        if (andamentosSync.length > 0) {
-          unidadesComDados = Array.from(new Set(andamentosSync.map((a: any) => a.Unidade?.IdUnidade).filter(Boolean)));
+        const resultado = await listarAndamentos(proc.numeroSei, unidadesParaBuscar);
+        // Lote incompleto (ex.: timeout de 12s em algum lote SOAP) é descartado:
+        // substituir o histórico armazenado por uma lista parcial apagaria
+        // andamentos — o refetch acontece na próxima sincronização.
+        if (resultado.completo) {
+          andamentosSync = resultado.andamentos;
+          if (andamentosSync.length > 0) {
+            unidadesComDados = Array.from(new Set(andamentosSync.map((a: any) => a.Unidade?.IdUnidade).filter(Boolean)));
+          }
         }
       } catch { /* ignore */ }
     }
@@ -285,7 +348,16 @@ export async function syncProcesso(procId: string): Promise<SyncResult> {
     parentStatusMap,
   );
 
-  if (!andamentoMudou && !vinculosMudaram && !paiFinalizado && andamentosSync.length === 0 && concluido === (proc.statusSistema === "finalizado")) {
+  if (
+    syncSemAlteracoes({
+      andamentoMudou,
+      vinculosMudaram,
+      paiFinalizado,
+      andamentosNovos: andamentosSync.length > 0,
+      concluido,
+      statusFinalizado: proc.statusSistema === "finalizado",
+    })
+  ) {
     await prisma.process.update({
       where: { id: proc.id },
       data: { sincronizadoEm: new Date() },
@@ -445,21 +517,8 @@ router.get("/", async (req: Request, res: Response) => {
     }
 
     const andamentos = req.query.andamentos as string | undefined;
-    if (andamentos === "0") {
-      // andamentos é String não-nullable no schema, então NULL nunca existe no banco
-      where.andamentos = "[]";
-    }
-
     const documentos = req.query.documentos as string | undefined;
-    if (documentos === "0") {
-      const docFilter = { not: { contains: "Documento" } };
-      if (where.andamentos !== undefined) {
-        where.AND = [...(where.AND || []), { andamentos: docFilter }];
-        delete where.andamentos;
-      } else {
-        where.andamentos = docFilter;
-      }
-    }
+    aplicarFiltrosAndamentosDocumentos(where, andamentos, documentos);
 
     if (tipo && tipo !== "all") {
       where.tipo = tipo;
@@ -834,7 +893,7 @@ router.get("/:id/andamentos", async (req: Request, res: Response) => {
       return;
     }
 
-    const andamentos = await listarAndamentos(process.numeroSei, unidades);
+    const { andamentos } = await listarAndamentos(process.numeroSei, unidades);
     res.json({ andamentos });
   } catch (error: any) {
     console.error("[ANDAMENTOS] List error:", error);
@@ -939,7 +998,7 @@ router.post("/", async (req: Request, res: Response) => {
       ? unidades.map((u) => ({ IdUnidade: u.id, Sigla: u.sigla, Descricao: u.descricao }))
       : montarUnidadesParaBusca(null, [], await listarUnidades().catch(() => []));
     try {
-      andamentosData = await listarAndamentos(numeroSei, unidadesParaBuscar);
+      andamentosData = (await listarAndamentos(numeroSei, unidadesParaBuscar)).andamentos;
     } catch {
       // Falha ao buscar andamentos não impede o cadastro
     }
@@ -1059,6 +1118,13 @@ router.post("/sincronizar-lote", async (req: Request, res: Response) => {
       res.status(400).json({ error: "Lista de IDs é obrigatória." });
       return;
     }
+    // Deduplica: o mesmo id duas vezes rodaria dois syncs do mesmo processo
+    // em paralelo (perda de atualização) e contaria duas vezes no total.
+    const idsUnicos = [...new Set(ids.filter((i: unknown): i is string => typeof i === "string" && i.trim() !== ""))];
+    if (idsUnicos.length === 0) {
+      res.status(400).json({ error: "Lista de IDs é obrigatória." });
+      return;
+    }
 
     const user = await prisma.user.findUnique({ where: { id: req.user!.userId } });
     const userRole = user?.role || "assistente";
@@ -1072,8 +1138,8 @@ router.post("/sincronizar-lote", async (req: Request, res: Response) => {
     const CONCURRENCY = 5;
     const results: { id: string; status: string; mensagem: string }[] = [];
 
-    for (let i = 0; i < ids.length; i += CONCURRENCY) {
-      const lote = ids.slice(i, i + CONCURRENCY);
+    for (let i = 0; i < idsUnicos.length; i += CONCURRENCY) {
+      const lote = idsUnicos.slice(i, i + CONCURRENCY);
       const resultadosLote = await Promise.all(lote.map(async (id: string) => {
         const proc = await prisma.process.findUnique({ where: { id } });
         if (!proc) return { id, status: "error", mensagem: "Processo não encontrado." };
@@ -1092,7 +1158,7 @@ router.post("/sincronizar-lote", async (req: Request, res: Response) => {
       results.push(...resultadosLote);
     }
 
-    res.json({ results, total: ids.length });
+    res.json({ results, total: idsUnicos.length });
   } catch (error) {
     console.error("[PROCESSES] Batch sync error:", error);
     res.status(500).json({ error: "Erro na sincronização em lote." });
@@ -1231,14 +1297,32 @@ router.put("/:id", async (req: Request, res: Response) => {
       data: updateData,
     });
 
-    if (Array.isArray(tagIds)) {
-      await prisma.processTag.deleteMany({ where: { processId: process.id } });
-      if (tagIds.length > 0) {
-        await prisma.processTag.createMany({
-          data: tagIds.map((tagId: string) => ({ processId: process.id, tagId })),
-        });
+    if (tagIds !== undefined) {
+      const validacao = normalizarTagIds(tagIds);
+      if (!validacao.ok) {
+        res.status(400).json({ error: validacao.erro });
+        return;
       }
-      mudancas.push(`tags: ${tagIds.length} definida(s)`);
+      if (validacao.ids.length > 0) {
+        const existentes = await prisma.tag.count({ where: { id: { in: validacao.ids } } });
+        if (existentes !== validacao.ids.length) {
+          res.status(400).json({ error: "Uma ou mais tags não existem." });
+          return;
+        }
+      }
+      // Transação: erro no meio do caminho não apaga as tags antigas
+      // (deleteMany + createMany atômicos).
+      await prisma.$transaction([
+        prisma.processTag.deleteMany({ where: { processId: process.id } }),
+        ...(validacao.ids.length > 0
+          ? [
+              prisma.processTag.createMany({
+                data: validacao.ids.map((tagId) => ({ processId: process.id, tagId })),
+              }),
+            ]
+          : []),
+      ]);
+      mudancas.push(`tags: ${validacao.ids.length} definida(s)`);
     }
 
     if (mudancas.length > 0) {

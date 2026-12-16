@@ -266,8 +266,7 @@ router.post("/usuarios/:id/sincronizar-unidades", async (req: Request, res: Resp
       return;
     }
 
-    await prisma.userUnit.deleteMany({ where: { userId: req.params.id } });
-
+    // Busca no SEI ANTES de tocar nas unidades (falha no SEI não apaga nada).
     let unidades;
     if (user.role === "admin") {
       unidades = await listarUnidades();
@@ -276,13 +275,24 @@ router.post("/usuarios/:id/sincronizar-unidades", async (req: Request, res: Resp
       unidades = await buscarUnidadesDoUsuario(sigla);
     }
 
-    for (const u of unidades) {
-      await prisma.userUnit.create({
-        data: { userId: req.params.id, unitId: u.IdUnidade, unitSigla: u.Sigla, unitDesc: u.Descricao },
+    if (unidades.length === 0) {
+      const atuais = await prisma.userUnit.count({ where: { userId: req.params.id } });
+      res.json({
+        synced: 0,
+        mantidas: atuais,
+        mensagem: "Nenhuma unidade encontrada no SEI — unidades atuais mantidas.",
       });
+      return;
     }
 
-    await prisma.user.update({ where: { id: req.params.id }, data: { unitsSyncedAt: new Date() } });
+    // Troca atômica (deleteMany + createMany na mesma transação).
+    await prisma.$transaction([
+      prisma.userUnit.deleteMany({ where: { userId: req.params.id } }),
+      prisma.userUnit.createMany({
+        data: unidades.map((u) => ({ userId: req.params.id, unitId: u.IdUnidade, unitSigla: u.Sigla, unitDesc: u.Descricao })),
+      }),
+      prisma.user.update({ where: { id: req.params.id }, data: { unitsSyncedAt: new Date() } }),
+    ]);
 
     await registrarAuditoria(req, "sincronizar unidades", user.email, `${unidades.length} unidade(s) via SEI`);
     res.json({ synced: unidades.length });
@@ -323,12 +333,18 @@ router.post("/usuarios/:id/unidades", async (req: Request, res: Response) => {
       return;
     }
 
-    await prisma.userUnit.deleteMany({ where: { userId: req.params.id } });
-    if (limpas.length > 0) {
-      await prisma.userUnit.createMany({
-        data: limpas.map((u) => ({ userId: req.params.id, ...u })),
-      });
-    }
+    // Troca atômica: apagar e recriar na mesma transação (erro no meio não
+    // deixa o usuário sem unidades).
+    await prisma.$transaction([
+      prisma.userUnit.deleteMany({ where: { userId: req.params.id } }),
+      ...(limpas.length > 0
+        ? [
+            prisma.userUnit.createMany({
+              data: limpas.map((u) => ({ userId: req.params.id, ...u })),
+            }),
+          ]
+        : []),
+    ]);
 
     await prisma.user.update({ where: { id: req.params.id }, data: { unitsSyncedAt: new Date() } });
 

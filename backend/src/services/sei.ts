@@ -795,15 +795,41 @@ function parseAndamentos(xml: string): Andamento[] {
   return andamentos;
 }
 
+/** Resultado da busca de andamentos com indicação de integridade. */
+export interface ResultadoAndamentos {
+  andamentos: Andamento[];
+  /** `false` = algum lote SOAP falhou (ex.: timeout de 12s) — a lista pode estar incompleta e NÃO deve substituir o histórico armazenado. */
+  completo: boolean;
+}
+
+/**
+ * Consolida os lotes de `Promise.allSettled` preservando a ordem e sinalizando
+ * lote rejeitado. Lote fulfilled vazio (fault SEI de unidade sem o processo)
+ * é normal e NÃO conta como incompleto.
+ */
+export function consolidarLotesAndamentos(
+  resultados: PromiseSettledResult<Andamento[]>[],
+): { andamentos: Andamento[]; completo: boolean } {
+  const andamentos: Andamento[] = [];
+  let completo = true;
+  for (const r of resultados) {
+    if (r.status === "fulfilled") andamentos.push(...r.value);
+    else completo = false;
+  }
+  return { andamentos, completo };
+}
+
 /**
  * Lista todos os andamentos de um processo, buscando em todas as unidades
- * onde ele está aberto. Retorna a lista consolidada e ordenada por data.
+ * onde ele está aberto. Retorna a lista consolidada, ordenada por data, e
+ * sinaliza se a busca cobriu todos os lotes (`completo`).
  */
 export async function listarAndamentos(
   numeroProcesso: string,
   unidades: Unidade[]
-): Promise<Andamento[]> {
+): Promise<ResultadoAndamentos> {
   const allAndamentos: Andamento[] = [];
+  let completo = true;
   const SOAP_CONCURRENCY = 10;
 
   // Executa chamadas SOAP em paralelo com limite de concorrência
@@ -817,9 +843,9 @@ export async function listarAndamentos(
         return parseAndamentos(xml);
       })
     );
-    for (const r of resultados) {
-      if (r.status === "fulfilled") allAndamentos.push(...r.value);
-    }
+    const parcial = consolidarLotesAndamentos(resultados);
+    allAndamentos.push(...parcial.andamentos);
+    if (!parcial.completo) completo = false;
   }
 
   // Remove duplicatas por IdAndamento e ordena por data (mais recente primeiro)
@@ -836,7 +862,7 @@ export async function listarAndamentos(
     return db - da;
   });
 
-  return unique;
+  return { andamentos: unique, completo };
 }
 
 /** Converte data SEI "DD/MM/AAAA HH:mm:ss" para timestamp numérico */

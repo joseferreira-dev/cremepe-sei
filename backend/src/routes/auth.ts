@@ -304,8 +304,8 @@ router.post("/sincronizar-unidades", authMiddleware, async (req: Request, res: R
       return;
     }
 
-    await prisma.userUnit.deleteMany({ where: { userId } });
-
+    // Busca no SEI ANTES de tocar nas unidades: uma falha no SEI não pode
+    // deixar o usuário sem unidades (lockout de assistente).
     let unidades;
     if (user.role === "admin") {
       unidades = await listarUnidades();
@@ -314,13 +314,27 @@ router.post("/sincronizar-unidades", authMiddleware, async (req: Request, res: R
       unidades = await buscarUnidadesDoUsuario(sigla);
     }
 
-    for (const u of unidades) {
-      await prisma.userUnit.create({
-        data: { userId, unitId: u.IdUnidade, unitSigla: u.Sigla, unitDesc: u.Descricao },
+    if (unidades.length === 0) {
+      // SEI devolveu nada: mantém as unidades atuais (atribuições manuais não
+      // são destruídas por uma busca vazia) em vez de apagar primeiro.
+      const atuais = await prisma.userUnit.count({ where: { userId } });
+      res.json({
+        synced: 0,
+        mantidas: atuais,
+        mensagem: "Nenhuma unidade encontrada no SEI — unidades atuais mantidas.",
       });
+      return;
     }
 
-    await prisma.user.update({ where: { id: userId }, data: { unitsSyncedAt: new Date() } });
+    // Troca atômica: apaga e recria na mesma transação — erro no meio do
+    // caminho nunca deixa o usuário sem unidades.
+    await prisma.$transaction([
+      prisma.userUnit.deleteMany({ where: { userId } }),
+      prisma.userUnit.createMany({
+        data: unidades.map((u) => ({ userId, unitId: u.IdUnidade, unitSigla: u.Sigla, unitDesc: u.Descricao })),
+      }),
+      prisma.user.update({ where: { id: userId }, data: { unitsSyncedAt: new Date() } }),
+    ]);
 
     await registrarAuditoria(req, "sincronizar minhas unidades", user.email, `${unidades.length} unidade(s) via SEI`);
     res.json({ synced: unidades.length });

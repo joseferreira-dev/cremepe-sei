@@ -139,7 +139,7 @@ Detalhes:
 | `GET /autenticacao/usuario-atual`         | Dados do usuário do token (usado no refresh)                                                                            |
 | `GET /autenticacao/perfil`                | Perfil completo **+ unidades vinculadas** (`user_units`) + `unitsSyncedAt` + `username`                                  |
 | `PUT /autenticacao/perfil`                | Altera `name` **ou** troca a senha (`currentPassword`/`newPassword`) — **bloqueado** para usuários AD (`authSource: ad`) |
-| `POST /autenticacao/sincronizar-unidades` | Refaz as unidades do usuário: **admin → todas as unidades CREMEPE**; demais → `buscarUnidadesDoUsuario(username)`       |
+| `POST /autenticacao/sincronizar-unidades` | Refaz as unidades do usuário: **admin → todas as unidades CREMEPE**; demais → `buscarUnidadesDoUsuario(username)`. A busca no SEI acontece **antes** de tocar nas unidades (falha no SEI não apaga nada) e a troca é **transacional**; SEI sem unidades → mantém as atuais (`{ synced: 0, mantidas }`) |
 
 ---
 
@@ -277,6 +277,8 @@ flowchart TD
 
 - **`statusSistema` na sincronização**: `finalizado` se concluído ou pai finalizado; senão, se o SEI retorna **unidades abertas** ou algum processo **aberto** anexa este número (pai reverso aberto) → **reabre para `em_andamento`** (mesmo que tenha sido finalizado manualmente); sem unidades abertas e sem pai reverso aberto, mantém o valor atual (`finalizado` permanece — não oscila quando o SEI não devolve unidades).
 - `unidadeSincronizacao` guarda as unidades que **efetivamente retornaram andamentos** — são a primeira opção da cascata na próxima sincronização.
+- **Serialização**: sincronizações do mesmo processo rodam em fila (chamadas simultâneas compartilham a mesma execução — sem lost update) e `sincronizar-lote` **deduplica** os ids recebidos.
+- **Andamentos parciais nunca truncam**: se algum lote SOAP falhar (timeout de 12s), a busca é marcada incompleta e o histórico armazenado é **mantido** (o refetch acontece na próxima sincronização).
 
 ### 6.2 `POST /api/processos/:id/sincronizar` (individual)
 
@@ -425,7 +427,7 @@ O detalhe do processo traz limite inicial de anotações visíveis com "Mostrar 
 ## 12. Tags (etiquetas)
 
 - CRUD global em `/api/etiquetas` (qualquer usuário autenticado): `GET` lista; `POST` cria (409 se nome duplicado); `PUT /:id`; `DELETE /:id` (remoção em cascata dos vínculos).
-- Associação a processos é feita **pelo detalhe do processo**: `PUT /api/processos/:id` com `tagIds: [...]` — o backend **substitui** todos os vínculos (`deleteMany` + `createMany`).
+- Associação a processos é feita **pelo detalhe do processo**: `PUT /api/processos/:id` com `tagIds: [...]` — o backend **substitui** todos os vínculos (`deleteMany` + `createMany` **na mesma transação**; `tagIds` validado antes: só strings não vazias, máx. 100 (deduplicados) e ids que **existem** — 400 caso contrário, sem tocar nas associações).
 - Seed cria 7 tags padrão (Urgente, Análise Jurídica, Recurso, CFM, Denúncia, Ético-Disciplinar, Registro).
 
 ---
@@ -441,7 +443,7 @@ O detalhe do processo traz limite inicial de anotações visíveis com "Mostrar 
 | `status`              | `em_andamento` (inclui legado `em_analise`) ou `finalizado`                                 |
 | `unit`                | Uma sigla ou lista `SIGLA1,SIGLA2` — casa com `unidadeAtual` **ou** `unidades`              |
 | `resumo`              | `1` = com resumo, `0` = sem                                                                 |
-| `andamentos=0`        | Só processos sem andamentos (`andamentos = "[]"`)                                           |
+| `andamentos=0`        | Só processos sem andamentos (`andamentos = "[]"`) — combinado com `documentos=0`, as **duas** condições valem (ANDadas) |
 | `documentos=0`        | Só processos cujos andamentos não citam "Documento"                                         |
 | `tipo`, `nivelAcesso` | Igualdade exata                                                                             |
 | `dateFrom`, `dateTo`  | Filtro sobre `dataAutuacao` (formato `DD/MM/AAAA` convertido para comparar com `YYYY-MM-DD`) |

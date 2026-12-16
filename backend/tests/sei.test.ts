@@ -1,5 +1,54 @@
 import { describe, expect, it } from "vitest";
-import { isProcessoConcluido, montarUnidadesParaBusca } from "../src/services/sei.js";
+import { consolidarLotesAndamentos, isProcessoConcluido, montarUnidadesParaBusca, type Andamento } from "../src/services/sei.js";
+
+const and = (id: string): Andamento => ({
+  IdAndamento: id,
+  Descricao: `Andamento ${id}`,
+  DataHora: "01/01/2026 10:00:00",
+  Usuario: null,
+  Unidade: null,
+});
+
+describe("consolidarLotesAndamentos (H2: busca parcial do SEI)", () => {
+  const rejeitado = (motivo: string): PromiseSettledResult<Andamento[]> => ({
+    status: "rejected",
+    reason: new Error(motivo),
+  });
+
+  it("todos os lotes ok → completo e concatenados na ordem", () => {
+    const r = consolidarLotesAndamentos([
+      { status: "fulfilled", value: [and("1"), and("2")] },
+      { status: "fulfilled", value: [and("3")] },
+    ]);
+    expect(r.completo).toBe(true);
+    expect(r.andamentos.map((a) => a.IdAndamento)).toEqual(["1", "2", "3"]);
+  });
+
+  it("lote rejeitado (timeout) → incompleto, preservando o que veio", () => {
+    const r = consolidarLotesAndamentos([
+      { status: "fulfilled", value: [and("1")] },
+      rejeitado("timeout de 12s"),
+      { status: "fulfilled", value: [and("2")] },
+    ]);
+    expect(r.completo).toBe(false);
+    expect(r.andamentos.map((a) => a.IdAndamento)).toEqual(["1", "2"]);
+  });
+
+  it("lote fulfilled vazio (fault SEI de unidade sem o processo) é normal → completo", () => {
+    const r = consolidarLotesAndamentos([
+      { status: "fulfilled", value: [] },
+      { status: "fulfilled", value: [and("1")] },
+    ]);
+    expect(r.completo).toBe(true);
+    expect(r.andamentos).toHaveLength(1);
+  });
+
+  it("todos rejeitados → incompleto e vazio", () => {
+    const r = consolidarLotesAndamentos([rejeitado("a"), rejeitado("b")]);
+    expect(r.completo).toBe(false);
+    expect(r.andamentos).toEqual([]);
+  });
+});
 
 const u = (id: string, sigla: string) => ({ id, sigla, descricao: sigla });
 
