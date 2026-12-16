@@ -8,6 +8,14 @@ export interface LdapUser {
   userPrincipalName: string;
 }
 
+/**
+ * Escapa os metacaracteres RFC 4515 (`\ * ( )`) de um valor usado dentro de
+ * filtro LDAP — impede quebrar/injetar na consulta do diretório.
+ */
+export function escaparFiltroLdap(valor: string): string {
+  return valor.replace(/([\\*()])/g, "\\$1");
+}
+
 export function ldapBind(
   username: string,
   password: string
@@ -52,7 +60,7 @@ export function ldapBind(
       }
 
       const searchOpts: ldap.SearchOptions = {
-        filter: `(sAMAccountName=${username})`,
+        filter: `(sAMAccountName=${escaparFiltroLdap(username)})`,
         scope: "sub",
         attributes: ["dn", "sAMAccountName", "displayName", "mail", "userPrincipalName"],
       };

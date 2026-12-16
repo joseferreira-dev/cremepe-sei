@@ -110,7 +110,12 @@ router.post("/usuarios", async (req: Request, res: Response) => {
 
     await registrarAuditoria(req, "criar usuário", email, `papel: ${user.role} · autenticação: ${user.authSource} · username: ${usernameLimpo}`);
     res.status(201).json({ ...user, units: [] });
-  } catch (error) {
+  } catch (error: any) {
+    console.error("[ADMIN] Create user error:", error);
+    if (error?.code === "P2002") {
+      res.status(409).json({ error: "E-mail ou username já cadastrado." });
+      return;
+    }
     res.status(500).json({ error: "Erro ao criar usuário." });
   }
 });
@@ -159,6 +164,11 @@ router.put("/usuarios/:id", async (req: Request, res: Response) => {
         mudancas.push(`nome: "${user.name}" → "${name}"`);
       }
       if (email && email !== user.email) {
+        const conflito = await prisma.user.findUnique({ where: { email } });
+        if (conflito) {
+          res.status(409).json({ error: "E-mail já cadastrado." });
+          return;
+        }
         updateData.email = email;
         mudancas.push(`e-mail: ${user.email} → ${email}`);
       }
@@ -230,7 +240,12 @@ router.put("/usuarios/:id", async (req: Request, res: Response) => {
 
     await registrarAuditoria(req, "atualizar usuário", user.email, mudancas.join(" · "));
     res.json(updated);
-  } catch (error) {
+  } catch (error: any) {
+    console.error("[ADMIN] Update user error:", error);
+    if (error?.code === "P2002") {
+      res.status(409).json({ error: "E-mail ou username já cadastrado." });
+      return;
+    }
     res.status(500).json({ error: "Erro ao atualizar usuário." });
   }
 });
@@ -532,7 +547,8 @@ router.post("/testar-conexao", async (req: Request, res: Response) => {
     }
     res.json({ ok: true, unidades: resultado.unidades });
   } catch (error: any) {
-    res.status(500).json({ error: `Erro ao testar conexão: ${error.message}` });
+    console.error("[ADMIN] Test connection error:", error);
+    res.status(500).json({ error: "Erro ao testar conexão com o SEI." });
   }
 });
 
@@ -580,7 +596,8 @@ router.get("/sistema", async (_req: Request, res: Response) => {
       },
     });
   } catch (error: any) {
-    res.status(500).json({ error: `Erro ao montar visão do sistema: ${error.message}` });
+    console.error("[ADMIN] Sistema error:", error);
+    res.status(500).json({ error: "Erro ao montar a visão do sistema." });
   }
 });
 

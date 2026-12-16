@@ -183,8 +183,8 @@ Para rodar cada um separadamente (como antes), use `pnpm dev` dentro de `backend
 ### Testes (Vitest)
 
 ```bash
-cd backend  && pnpm test   # 65 testes: validações (numeroSei/papéis/tags), acesso por papel, auth (revalidação do JWT + rota de unidades), unidades de histórico, SEI (conclusão/herança/lotess de andamentos), filtros de listagem, serialização de sync, concorrência e regras de encaminhamento
-cd frontend && pnpm test   # 37 testes: Dialog (alert/confirm/errorRetry + substituição sem promise pendurada), datas, contrato da API (query strings/erros/usuário persistido), guarda de respostas obsoletas, troca de processo em ProcessDetails (C1/C2), listagem com erro visível, TagsManager (confirmação/anti duplo clique) e sincronizar-tudo (coleta de ids antes)
+cd backend  && pnpm test   # 97 testes: validações (numeroSei/papéis/tags), acesso por papel, auth (revalidação do JWT + rota de unidades + login P2002/primeiro acesso), rotas de processos (ACL de anotações e de pais, forma do create), admin (papel/e-mail/P2002), unidades de histórico, SEI (conclusão/herança/lotess de andamentos), filtros de listagem, serialização de sync, concorrência, cache do k-NN, uploads (413/400), JWT em produção, escape LDAP e encaminhamento
+cd frontend && pnpm test   # 39 testes: Dialog (alert/confirm/errorRetry + substituição sem promise pendurada), datas, contrato da API (query strings/erros/usuário persistido), guarda de respostas obsoletas, troca de processo em ProcessDetails (C1/C2), listagem com erro visível e filtros da URL (KPIs), TagsManager (confirmação/anti duplo clique) e sincronizar-tudo (coleta de ids antes)
 ```
 
 Os testes são unitários (funções puras, middleware com Prisma mockado, componentes em jsdom) — não dependem de banco nem do SEI.

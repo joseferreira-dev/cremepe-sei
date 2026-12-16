@@ -69,7 +69,7 @@ flowchart LR
 | Autenticação | Header `Authorization: Bearer <JWT>` em todas as rotas (exceto `/login`)                                                                                                  |
 | Erros        | JSON `{ "error": "<mensagem>" }` com status HTTP adequado (400/401/403/404/409/413/422/500)                                                                                |
 | Idioma       | **Rotas de API, subrotas e parâmetros de URL da navegação em português**; _query params_ de filtro em inglês (`page`, `limit`, `search`, `status`, `unit`, `dateFrom`...) |
-| Sessão       | Token + usuário no `localStorage` (`cremepe_token`, `cremepe_user`); **não há endpoint de logout** (o logout é apenas cliente)                                             |
+| Sessão       | Token + usuário no `localStorage` (`cremepe_token`, `cremepe_user`); logout via `POST /autenticacao/logout` (registra na auditoria — o JWT só deixa de valer ao expirar, não há blacklist) |
 
 Montagem das rotas no backend (`backend/src/index.ts`):
 
@@ -417,8 +417,8 @@ Rotas sob `/api/processos/:id/anotacoes`:
 | -------------------------------- | ----------------------------------------------------------------- |
 | `POST`                           | Qualquer usuário com acesso ao processo; grava `userId`/`userName` |
 | `GET`                            | Lista (mais recente primeiro) — exibidas no detalhe               |
-| `PUT /:id/anotacoes/:anotacaoId` | **Somente o autor** pode editar                                   |
-| `DELETE`                         | Autor **ou admin**                                                |
+| `PUT /:id/anotacoes/:anotacaoId` | **Acesso ao processo** (`:id`) + **somente o autor** edita; a anotação precisa pertencer ao processo do caminho (404 caso contrário) |
+| `DELETE`                         | **Acesso ao processo** (`:id`) + autor **ou admin**; mesma checagem de pertencimento |
 
 O detalhe do processo traz limite inicial de anotações visíveis com "Mostrar todas (N)".
 
@@ -616,7 +616,7 @@ Validação extra: regex `/^\/processo\/[a-f0-9-]+$/` é aceita como detalhe; de
 | DELETE     | `/:id`                       | Exclui (admin)                                           |
 | POST       | `/:id/sincronizar`           | Sincroniza com SEI                                       |
 | GET        | `/:id/andamentos`            | Andamentos **ao vivo** do SEI                            |
-| GET        | `/:id/pais`                  | Processos que anexam este (busca reversa sobre os vínculos atuais do pai) |
+| GET        | `/:id/pais`                  | Processos que anexam este (busca reversa sobre os vínculos atuais do pai); assistente só vê os pais que ele acessaria |
 | POST       | `/:id/resumo`                | Gera resumo (multipart: `files`, `textoManual`) — preview |
 | POST       | `/:id/resumo/save`           | Salva `{ resumo, textoFonte? }` (fonte: grava/remove/mantém) |
 | GET        | `/:id/resumo`                | Resumo salvo                                             |

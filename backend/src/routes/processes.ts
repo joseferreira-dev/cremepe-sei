@@ -98,7 +98,7 @@ router.post("/sugestao-encaminhamento", upload.array("files", 20), async (req: R
     res.json(resultado);
   } catch (error: any) {
     console.error("[ENCAMINHAMENTO] Erro:", error);
-    res.status(500).json({ error: `Erro ao sugerir encaminhamento: ${error.message}` });
+    res.status(500).json({ error: "Erro ao sugerir encaminhamento." });
   } finally {
     for (const p of tempPaths) {
       unlink(p, () => {});
@@ -910,7 +910,7 @@ router.get("/:id/andamentos", async (req: Request, res: Response) => {
     res.json({ andamentos });
   } catch (error: any) {
     console.error("[ANDAMENTOS] List error:", error);
-    res.status(500).json({ error: `Erro ao listar andamentos: ${error.message}` });
+    res.status(500).json({ error: "Erro ao listar andamentos." });
   }
 });
 
@@ -923,14 +923,23 @@ router.get("/:id/pais", async (req: Request, res: Response) => {
       return;
     }
 
-    const { acesso } = await permissaoDeAcesso(req.user!.userId, process);
+    const { userRole, userUnitSiglas, acesso } = await permissaoDeAcesso(req.user!.userId, process);
     if (!acesso.permitido) {
       res.status(403).json({ error: acesso.motivo || "Acesso negado." });
       return;
     }
 
     const allProcesses = await prisma.process.findMany({
-      select: { id: true, numeroSei: true, tipo: true, statusSistema: true, procedimentosAnexados: true },
+      select: {
+        id: true,
+        numeroSei: true,
+        tipo: true,
+        statusSistema: true,
+        procedimentosAnexados: true,
+        nivelAcesso: true,
+        unidades: true,
+        unidadeAtual: true,
+      },
     });
 
     const pais = allProcesses.filter((p) => {
@@ -943,14 +952,22 @@ router.get("/:id/pais", async (req: Request, res: Response) => {
       }
     });
 
+    // Assistente só vê os pais que ele próprio acessaria (mesma regra do
+    // detalhe) — antes qualquer número de processo pai era exposto.
+    const paisVisiveis =
+      userRole === "admin" || userRole === "analista"
+        ? pais
+        : pais.filter((p) => verificarAcessoProcesso(p, userRole, userUnitSiglas).permitido);
+
     // Fonte única: vínculos atuais do pai (procedimentos_anexados). Nada é
     // derivado dos andamentos do filho — "Anexado ao processo X" é histórico e
     // o processo pode ter sido desanexado depois (ex.: anexado por engano).
     res.json({
-      pais: pais.map((p) => ({ id: p.id, numero: p.numeroSei, tipo: p.tipo, statusSistema: p.statusSistema })),
+      pais: paisVisiveis.map((p) => ({ id: p.id, numero: p.numeroSei, tipo: p.tipo, statusSistema: p.statusSistema })),
     });
   } catch (error: any) {
-    res.status(500).json({ error: `Erro ao buscar processos pai: ${error.message}` });
+    console.error("[PAIS] List error:", error);
+    res.status(500).json({ error: "Erro ao buscar processos pai." });
   }
 });
 
@@ -1116,7 +1133,24 @@ router.post("/", async (req: Request, res: Response) => {
 
     await registrarAuditoria(req, "cadastrar processo", numeroSei, "cadastro manual via consulta ao SEI");
 
-    res.status(201).json(processo);
+    // Resposta no MESMO formato das demais leituras (JSONs parseados + tags) —
+    // o registro bruto do Prisma devolvia assuntos/andamentos como string.
+    const full = await prisma.process.findUnique({
+      where: { id: processo.id },
+      include: { tags: { include: { tag: true } } },
+    });
+    res.status(201).json({
+      ...full!,
+      assuntos: JSON.parse(full!.assuntos || "[]"),
+      interessados: JSON.parse(full!.interessados || "[]"),
+      unidadeAtual: full!.unidadeAtual ? JSON.parse(full!.unidadeAtual) : null,
+      unidades: JSON.parse(full!.unidades || "[]"),
+      andamentos: JSON.parse(full!.andamentos || "[]"),
+      procedimentosRelacionados: JSON.parse(full!.procedimentosRelacionados || "[]"),
+      procedimentosAnexados: JSON.parse(full!.procedimentosAnexados || "[]"),
+      ultimoAndamento: full!.ultimoAndamento ? JSON.parse(full!.ultimoAndamento) : null,
+      tags: full!.tags.map((pt: any) => pt.tag),
+    });
   } catch (error) {
     console.error("[PROCESSES] Create error:", error);
     res.status(500).json({ error: "Erro ao cadastrar processo." });
@@ -1211,7 +1245,8 @@ router.post("/exportacoes", async (req: Request, res: Response) => {
 
     res.json({ ok: true });
   } catch (error: any) {
-    res.status(500).json({ error: `Erro ao registrar exportação: ${error.message}` });
+    console.error("[EXPORTACOES] Create error:", error);
+    res.status(500).json({ error: "Erro ao registrar exportação." });
   }
 });
 
@@ -1448,13 +1483,13 @@ router.post("/:id/resumo/save", async (req: Request, res: Response) => {
     res.json({ process: updated });
   } catch (error: any) {
     console.error("[RESUMO] Save error:", error);
-    res.status(500).json({ error: `Erro ao salvar resumo: ${error.message}` });
+    res.status(500).json({ error: "Erro ao salvar resumo." });
   }
 });
 
 // Generate AI summary (preview only)
 router.post("/:id/resumo", upload.array("files", 20), async (req: Request, res: Response) => {
-  const files = req.files as Express.Multer.File[];
+  const files = (req.files as Express.Multer.File[]) || [];
   const tempPaths: string[] = [];
 
   try {
@@ -1526,7 +1561,7 @@ router.post("/:id/resumo", upload.array("files", 20), async (req: Request, res: 
     res.json({ resumo, textoFonte: textoCompleto });
   } catch (error: any) {
     console.error("[RESUMO] Generation error:", error);
-    res.status(500).json({ error: `Erro ao gerar resumo: ${error.message}` });
+    res.status(500).json({ error: "Erro ao gerar resumo." });
   } finally {
     for (const p of tempPaths) {
       unlink(p, () => {});
@@ -1667,11 +1702,24 @@ router.put("/:id/anotacoes/:anotacaoId", async (req: Request, res: Response) => 
       return;
     }
 
+    // ACL do PROCESSO da rota: sem acesso ao processo, não se edita anotação
+    // nele (antes o :id era ignorado e só a autoria era checada).
+    const process = await prisma.process.findUnique({ where: { id: req.params.id } });
+    if (!process) {
+      res.status(404).json({ error: "Processo não encontrado." });
+      return;
+    }
+    const { acesso } = await permissaoDeAcesso(req.user!.userId, process);
+    if (!acesso.permitido) {
+      res.status(403).json({ error: acesso.motivo || "Acesso negado." });
+      return;
+    }
+
     const annotation = await prisma.annotation.findUnique({
       where: { id: req.params.anotacaoId },
     });
 
-    if (!annotation) {
+    if (!annotation || annotation.processId !== process.id) {
       res.status(404).json({ error: "Anotação não encontrada." });
       return;
     }
@@ -1702,11 +1750,24 @@ router.put("/:id/anotacoes/:anotacaoId", async (req: Request, res: Response) => 
 // Delete annotation (author or admin)
 router.delete("/:id/anotacoes/:anotacaoId", async (req: Request, res: Response) => {
   try {
+    // ACL do PROCESSO da rota (mesma regra do PUT): acesso ao processo antes
+    // de qualquer operação na anotação.
+    const process = await prisma.process.findUnique({ where: { id: req.params.id } });
+    if (!process) {
+      res.status(404).json({ error: "Processo não encontrado." });
+      return;
+    }
+    const { acesso } = await permissaoDeAcesso(req.user!.userId, process);
+    if (!acesso.permitido) {
+      res.status(403).json({ error: acesso.motivo || "Acesso negado." });
+      return;
+    }
+
     const annotation = await prisma.annotation.findUnique({
       where: { id: req.params.anotacaoId },
     });
 
-    if (!annotation) {
+    if (!annotation || annotation.processId !== process.id) {
       res.status(404).json({ error: "Anotação não encontrada." });
       return;
     }

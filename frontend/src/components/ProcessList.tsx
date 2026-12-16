@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { listProcesses, listUnidades, listDistinctTipos, type SeiUnidade } from '../api';
 import type { Process, ProcessStatus } from '../types';
 import { formatDataPtBR } from '../utils/date';
@@ -19,11 +19,14 @@ const statusConfig: Record<ProcessStatus, { label: string; color: string; bg: st
 
 export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo = false }: Props) {
   const navigate = useNavigate();
+  // Filtros iniciais vindos da URL (os KPIs do Dashboard navegam com
+  // ?status=em_andamento|finalizado e ?resumo=1).
+  const [searchParams] = useSearchParams();
   const dialog = useDialog();
   const [search, setSearch] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [buscaAmpliada, setBuscaAmpliada] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>(searchParams.get('status') ?? 'all');
   const [unitFilter, setUnitFilter] = useState<string[]>([]);
   const [tipoFilter, setTipoFilter] = useState<string[]>([]);
   const [nivelFilter, setNivelFilter] = useState<string>('all');
@@ -50,6 +53,13 @@ export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo
     return () => clearTimeout(t);
   }, [search]);
 
+  // A URL muda (ex.: clique nos KPIs do Dashboard) → ressincroniza o filtro
+  // mesmo permanecendo na mesma rota.
+  useEffect(() => {
+    setStatusFilter(searchParams.get('status') ?? 'all');
+    setPage(1);
+  }, [searchParams]);
+
   useEffect(() => {
     listUnidades().then(setUnits).catch(() => setUnits([]));
     // Tipos distinct vêm do servidor (não dos 500 primeiros registros).
@@ -70,7 +80,7 @@ export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo
         search: searchQuery,
         status: statusFilter,
         unit: unitFilter.length > 0 ? unitFilter.join(',') : 'all',
-        resumo: onlyWithoutResumo ? '0' : onlyStaleResumo ? 'desatualizado' : 'all',
+        resumo: onlyWithoutResumo ? '0' : onlyStaleResumo ? 'desatualizado' : (searchParams.get('resumo') ?? 'all'),
         andamentos: semAndamentos ? '0' : 'all',
         documentos: semDocumentos ? '0' : 'all',
         tipo: tipoFilter.length > 0 ? tipoFilter.join(',') : undefined,
@@ -94,7 +104,7 @@ export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo
     } finally {
       if (reqId === requestIdRef.current) setLoading(false);
     }
-  }, [page, perPage, searchQuery, statusFilter, unitFilter, onlyWithoutResumo, onlyStaleResumo, semAndamentos, semDocumentos, tipoFilter, nivelFilter, dateFrom, dateTo, sortKey, sortDir]);
+  }, [page, perPage, searchQuery, statusFilter, unitFilter, onlyWithoutResumo, onlyStaleResumo, semAndamentos, semDocumentos, tipoFilter, nivelFilter, dateFrom, dateTo, sortKey, sortDir, searchParams]);
 
   useEffect(() => { load(); }, [load]);
 

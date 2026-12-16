@@ -145,10 +145,9 @@ async function fetchSoap(soapBody: string, soapAction: string, url: string = sei
   const xml = await response.text();
 
   if (!response.ok && !xml.includes("<faultstring>")) {
-    throw new Error(
-      `Erro HTTP ao consultar SEI: ${response.status} ${response.statusText}` +
-      (xml ? ` - ${xml.substring(0, 500)}` : "")
-    );
+    // O corpo pode ser HTML/XML interno do SEI — loga, mas não envia ao cliente.
+    console.error("[SEI] Resposta sem fault:", response.status, xml.substring(0, 500));
+    throw new Error(`Erro HTTP ao consultar SEI: ${response.status} ${response.statusText}`);
   }
 
   return xml;

@@ -10,6 +10,19 @@ config({ path: resolve(__dirname, "../.env") });
 // Then load root .env (SEI + LLM credentials) as fallback
 config({ path: resolve(__dirname, "../../.env") });
 
+/**
+ * Segredo do JWT: exige `JWT_SECRET` em produção (o fallback público só vale
+ * em desenvolvimento — rodar produção com o segredo conhecido permitiria
+ * forjar tokens válidos).
+ */
+export function resolverJwtSecret(secret: string | undefined, nodeEnv: string | undefined): string {
+  if (secret) return secret;
+  if (nodeEnv === "production") {
+    throw new Error("JWT_SECRET não definido — é obrigatório em produção.");
+  }
+  return "cremepe-sei-dev-secret";
+}
+
 export const env = {
   SEI_URL: process.env.SEI_URL || "https://sei.cfm.org.br/sei/ws/SeiWS.php",
   SEI_SIGLA_SISTEMA: process.env.SEI_SIGLA_SISTEMA || "IntWeb",
@@ -26,7 +39,7 @@ export const env = {
   LLM_MODEL: process.env.LLM_MODEL
     || "gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite",
 
-  JWT_SECRET: process.env.JWT_SECRET || "cremepe-sei-dev-secret",
+  JWT_SECRET: resolverJwtSecret(process.env.JWT_SECRET, process.env.NODE_ENV),
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || "24h",
 
   LDAP_URL: process.env.LDAP_URL || "",

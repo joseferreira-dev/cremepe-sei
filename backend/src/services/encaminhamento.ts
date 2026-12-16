@@ -212,10 +212,23 @@ let cache: BaseCache | null = null;
 const TTL_MS = 10 * 60 * 1000;
 const MAX_RESUMO_CHARS = 1500;
 
-async function carregarBase(): Promise<BaseCache> {
+/** Reconstrução em andamento: requisições concorrentes em frio compartilham a mesma. */
+let carregando: Promise<BaseCache> | null = null;
+
+export async function carregarBase(): Promise<BaseCache> {
   const qtd = await prisma.process.count();
   if (cache && cache.qtd === qtd && Date.now() - cache.em < TTL_MS) return cache;
 
+  // Dedup: sem isto, N pedidos simultâneos com a base fria carregariam a base
+  // inteira N vezes (findMany + TF-IDF completos por requisição).
+  if (carregando) return carregando;
+  carregando = reconstruirBase(qtd).finally(() => {
+    carregando = null;
+  });
+  return carregando;
+}
+
+async function reconstruirBase(qtd: number): Promise<BaseCache> {
   const procs = await prisma.process.findMany({
     select: {
       id: true,

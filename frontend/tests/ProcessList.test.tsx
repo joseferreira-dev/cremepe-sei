@@ -14,9 +14,12 @@ import { listProcesses, listUnidades, listDistinctTipos } from "../src/api";
 
 const vazio = { processes: [], total: 0, totalPages: 0, buscaAmpliada: false };
 
-const renderList = (props: { onlyWithoutResumo?: boolean; onlyStaleResumo?: boolean } = {}) =>
+const renderList = (
+  props: { onlyWithoutResumo?: boolean; onlyStaleResumo?: boolean } = {},
+  entry = "/processos",
+) =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[entry]}>
       <DialogProvider>
         <ProcessList {...props} />
       </DialogProvider>
@@ -53,5 +56,23 @@ describe("ProcessList", () => {
     renderList({ onlyWithoutResumo: true });
     await waitFor(() => expect((listProcesses as any).mock.calls.length).toBeGreaterThan(0));
     expect((listProcesses as any).mock.calls[0][0].resumo).toBe("0");
+  });
+
+  it("L7: lê filtros iniciais da URL (KPIs do Dashboard: ?status & ?resumo)", async () => {
+    (listProcesses as any).mockResolvedValue(vazio);
+    renderList({}, "/processos?status=finalizado&resumo=1");
+    await waitFor(() => expect((listProcesses as any).mock.calls.length).toBeGreaterThan(0));
+    const params = (listProcesses as any).mock.calls[0][0];
+    expect(params.status).toBe("finalizado");
+    expect(params.resumo).toBe("1");
+  });
+
+  it("L7: sem parâmetros na URL → filtros neutros", async () => {
+    (listProcesses as any).mockResolvedValue(vazio);
+    renderList({}, "/processos");
+    await waitFor(() => expect((listProcesses as any).mock.calls.length).toBeGreaterThan(0));
+    const params = (listProcesses as any).mock.calls[0][0];
+    expect(params.status).toBe("all");
+    expect(params.resumo).toBe("all");
   });
 });

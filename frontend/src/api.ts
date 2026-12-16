@@ -45,6 +45,7 @@ class ApiError extends Error {
     this.status = status;
   }
 }
+export { ApiError };
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();

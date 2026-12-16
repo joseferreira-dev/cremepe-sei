@@ -71,6 +71,9 @@ router.post("/login", async (req: Request, res: Response) => {
           email: user.email,
           role: user.role,
           authSource: "ad",
+          username: user.username,
+          active: user.active,
+          createdAt: user.createdAt,
         },
       });
       return;
@@ -106,6 +109,9 @@ router.post("/login", async (req: Request, res: Response) => {
           email: user.email,
           role: user.role,
           authSource: "local",
+          username: user.username,
+          active: user.active,
+          createdAt: user.createdAt,
         },
       });
       return;
@@ -127,16 +133,28 @@ router.post("/login", async (req: Request, res: Response) => {
     const emailEmUso = await prisma.user.findUnique({ where: { email: emailNovo } });
     if (emailEmUso) emailNovo = `${tentativaAd}@cremepe.org.br`;
 
-    const newUser = await prisma.user.create({
-      data: {
-        name: ldapUser.displayName,
-        email: emailNovo,
-        passwordHash: "",
-        authSource: "ad",
-        username: tentativaAd,
-        role: "assistente",
-      },
-    });
+    let newUser;
+    try {
+      newUser = await prisma.user.create({
+        data: {
+          name: ldapUser.displayName,
+          email: emailNovo,
+          passwordHash: "",
+          authSource: "ad",
+          username: tentativaAd,
+          role: "assistente",
+        },
+      });
+    } catch (e: any) {
+      // Primeiro acesso concorrente (duas requisições criando a mesma conta):
+      // o unique do banco decide — reutiliza a conta já criada em vez de 500.
+      if (e?.code !== "P2002") throw e;
+      const existente =
+        (await prisma.user.findUnique({ where: { username: tentativaAd } })) ||
+        (await prisma.user.findUnique({ where: { email: emailNovo } }));
+      if (!existente) throw e;
+      newUser = existente;
+    }
 
     try {
       const unidades = await buscarUnidadesDoUsuario(tentativaAd);
@@ -169,6 +187,9 @@ router.post("/login", async (req: Request, res: Response) => {
         email: newUser.email,
         role: newUser.role,
         authSource: "ad",
+        username: newUser.username,
+        active: newUser.active,
+        createdAt: newUser.createdAt,
       },
     });
   } catch (error) {
@@ -340,7 +361,7 @@ router.post("/sincronizar-unidades", authMiddleware, async (req: Request, res: R
     res.json({ synced: unidades.length });
   } catch (error: any) {
     console.error("[AUTH] Sync units error:", error);
-    res.status(500).json({ error: `Erro ao sincronizar unidades: ${error.message}` });
+    res.status(500).json({ error: "Erro ao sincronizar unidades." });
   }
 });
 
