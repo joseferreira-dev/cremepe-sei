@@ -505,6 +505,59 @@ router.get("/", async (req: Request, res: Response) => {
       : "createdAt";
     orderBy[sortField] = dir === "asc" ? "asc" : "desc";
 
+    // `dataAutuacao` é "DD/MM/YYYY" (texto): a ordenação lexicográfica do
+    // SQLite compara o dia primeiro e erra. Para esse campo a ordenação e a
+    // paginação são feitas em JS (chave YYYYMMDD); os demais campos ordenam
+    // no SQL corretamente.
+    const chaveOrdenacao = (v: any): string | number | null => {
+      if (v == null) return null;
+      if (sortField === "dataAutuacao") {
+        const m = String(v).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+        return m ? Number(`${m[3]}${m[2]}${m[1]}`) : null;
+      }
+      return v;
+    };
+
+    /** Pagina `whereFinal` respeitando `orderBy` (com correção JS para dataAutuacao). */
+    const paginaPorWhere = async (whereFinal: any): Promise<{ linhas: any[]; total: number }> => {
+      if (sortField === "dataAutuacao") {
+        const candidatos = await prisma.process.findMany({
+          where: whereFinal,
+          select: { id: true, dataAutuacao: true },
+        });
+        const sentido = dir === "asc" ? 1 : -1;
+        candidatos.sort((a, b) => {
+          const ka = chaveOrdenacao(a.dataAutuacao);
+          const kb = chaveOrdenacao(b.dataAutuacao);
+          if (ka == null && kb == null) return 0;
+          if (ka == null) return 1; // sem data sempre no fim
+          if (kb == null) return -1;
+          return ka < kb ? -sentido : ka > kb ? sentido : 0;
+        });
+        const paginaIds = candidatos.slice(skip, skip + limitNum).map((c) => c.id);
+        const linhas = await prisma.process.findMany({
+          where: { id: { in: paginaIds } },
+          include: { tags: { include: { tag: true } } },
+        });
+        const porId = new Map(linhas.map((l) => [l.id, l]));
+        return {
+          linhas: paginaIds.map((id) => porId.get(id)).filter(Boolean),
+          total: candidatos.length,
+        };
+      }
+      const [linhas, total] = await Promise.all([
+        prisma.process.findMany({
+          where: whereFinal,
+          orderBy,
+          skip,
+          take: limitNum,
+          include: { tags: { include: { tag: true } } },
+        }),
+        prisma.process.count({ where: whereFinal }),
+      ]);
+      return { linhas, total };
+    };
+
     // where + condições de texto (fase 1 = TODOS os tokens; fase 2 = QUALQUER token)
     const aplicarTexto = (condicoes: any[]) =>
       condicoes.length === 0
@@ -520,16 +573,9 @@ router.get("/", async (req: Request, res: Response) => {
       const totalFase1 = await prisma.process.count({ where: whereFase1 });
 
       if (totalFase1 > 0) {
-        [processes, total] = await Promise.all([
-          prisma.process.findMany({
-            where: whereFase1,
-            orderBy,
-            skip,
-            take: limitNum,
-            include: { tags: { include: { tag: true } } },
-          }),
-          prisma.process.count({ where: whereFase1 }),
-        ]);
+        const r = await paginaPorWhere(whereFase1);
+        processes = r.linhas;
+        total = r.total;
       } else {
         // Fase 2: nenhum processo tem TODOS os tokens → relaxa para QUALQUER
         // token e ordena por nº de tokens encontrados (desempate no orderBy).
@@ -543,7 +589,7 @@ router.get("/", async (req: Request, res: Response) => {
           .map((c) => ({
             id: c.id,
             score: tokens.filter((t) => (c.buscaNormalizada || "").includes(t)).length,
-            valor: c[sortField],
+            valor: chaveOrdenacao(c[sortField]),
           }))
           .filter((x) => x.score >= minTokens);
         const sentido = dir === "asc" ? 1 : -1;
@@ -567,16 +613,9 @@ router.get("/", async (req: Request, res: Response) => {
       }
     } else {
       const whereFinal = aplicarTexto(condicoesTextoFase1);
-      [processes, total] = await Promise.all([
-        prisma.process.findMany({
-          where: whereFinal,
-          orderBy,
-          skip,
-          take: limitNum,
-          include: { tags: { include: { tag: true } } },
-        }),
-        prisma.process.count({ where: whereFinal }),
-      ]);
+      const r = await paginaPorWhere(whereFinal);
+      processes = r.linhas;
+      total = r.total;
     }
 
     const formatted = processes.map((p) => {

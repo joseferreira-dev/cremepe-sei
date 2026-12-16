@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { listProcesses, listUnidades, type SeiUnidade } from '../api';
 import type { Process, ProcessStatus } from '../types';
@@ -57,7 +57,12 @@ export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo
     }).catch(() => {});
   }, []);
 
+  // Número da última requisição: respostas antigas (ex.: troca rápida de aba
+  // antes de carregar) são descartadas e não sobrescrevem a listagem atual.
+  const requestIdRef = useRef(0);
+
   const load = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     try {
       const res = await listProcesses({
@@ -73,7 +78,10 @@ export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo
         nivelAcesso: nivelFilter,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
+        sort: sortKey,
+        dir: sortDir,
       });
+      if (reqId !== requestIdRef.current) return; // resposta antiga — descarta
       let filtered = res.processes;
       if (tipoFilter.length > 1) {
         filtered = filtered.filter((p) => tipoFilter.includes(p.tipo || ''));
@@ -83,11 +91,11 @@ export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo
       setTotal(tipoFilter.length > 1 ? filtered.length : res.total);
       setTotalPages(tipoFilter.length > 1 ? Math.ceil(filtered.length / perPage) : res.totalPages || 1);
     } catch (e) {
-      setData([]);
+      if (reqId === requestIdRef.current) setData([]);
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) setLoading(false);
     }
-  }, [page, perPage, searchQuery, statusFilter, unitFilter, onlyWithoutResumo, onlyStaleResumo, semAndamentos, semDocumentos, tipoFilter, nivelFilter, dateFrom, dateTo]);
+  }, [page, perPage, searchQuery, statusFilter, unitFilter, onlyWithoutResumo, onlyStaleResumo, semAndamentos, semDocumentos, tipoFilter, nivelFilter, dateFrom, dateTo, sortKey, sortDir]);
 
   useEffect(() => { load(); }, [load]);
 

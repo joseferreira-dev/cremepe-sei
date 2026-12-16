@@ -208,6 +208,8 @@ export async function listProcesses(params: {
   nivelAcesso?: string;
   dateFrom?: string;
   dateTo?: string;
+  sort?: string;
+  dir?: 'asc' | 'desc';
 } = {}): Promise<{ processes: Process[]; total: number; totalPages: number; buscaAmpliada: boolean }> {
   const qs = new URLSearchParams();
   if (params.page) qs.set('page', String(params.page));
@@ -222,6 +224,8 @@ export async function listProcesses(params: {
   if (params.nivelAcesso && params.nivelAcesso !== 'all') qs.set('nivelAcesso', params.nivelAcesso);
   if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
   if (params.dateTo) qs.set('dateTo', params.dateTo);
+  if (params.sort) qs.set('sort', params.sort);
+  if (params.dir) qs.set('dir', params.dir);
 
   const data = await request<{
     processes: BackendProcess[];
