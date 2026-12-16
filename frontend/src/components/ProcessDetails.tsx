@@ -101,6 +101,8 @@ export default function ProcessDetails({ user }: Props) {
   const [statusError, setStatusError] = useState('');
   const [statusSaving, setStatusSaving] = useState(false);
   const [processosPai, setProcessosPai] = useState<ProcessoPai[]>([]);
+  /** Número do processo relacionado que está sendo importado (clique → cadastro no SEI). */
+  const [importingNumero, setImportingNumero] = useState<string | null>(null);
   const [showAllAnotacoes, setShowAllAnotacoes] = useState(false);
   const [showAndamentosDialog, setShowAndamentosDialog] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -322,23 +324,28 @@ export default function ProcessDetails({ user }: Props) {
   };
 
   const handleClickRelated = async (numero: string) => {
+    if (importingNumero) return; // importação em andamento — evita cliques repetidos
     const existing = await findProcessByNumero(numero);
     if (existing) {
       navigate('/processo/' + existing.id);
       return;
     }
+    setImportingNumero(numero);
     try {
       const created = await createProcess(numero);
       navigate('/processo/' + created.id);
     } catch (e: any) {
-      if (e?.status === 409) {
-        const encontrado = await findProcessByNumero(numero).catch(() => null);
-        if (encontrado) {
-          navigate('/processo/' + encontrado.id);
-          return;
-        }
+      // A criação pode ter terminado em paralelo (cliques repetidos antes do
+      // estado de loading): se o processo já existe agora, navega em vez de
+      // exibir erro depois de a importação ter sido concluída.
+      const encontrado = await findProcessByNumero(numero).catch(() => null);
+      if (encontrado) {
+        navigate('/processo/' + encontrado.id);
+        return;
       }
       dialog.error(e?.message || 'Erro ao cadastrar processo.');
+    } finally {
+      setImportingNumero(null);
     }
   };
 
@@ -798,16 +805,30 @@ export default function ProcessDetails({ user }: Props) {
                 <div className="mb-3">
                   <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide mb-1.5">Anexados</p>
                   <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
-                    {process.procedimentosAnexados.map((p) => (
-                      <button
-                        key={p.id}
-                        onClick={() => handleClickRelated(p.numero)}
-                        className="w-full text-left px-3 py-1.5 rounded-lg bg-gray-50 border border-gray-100 hover:border-blue-300 hover:bg-blue-50 transition-colors"
-                      >
-                        <p className="font-mono text-xs font-semibold text-gray-800 hover:text-blue-700">{p.numero}</p>
-                        {p.tipo && <p className="text-[11px] text-gray-500 truncate">{p.tipo}</p>}
-                      </button>
-                    ))}
+                    {process.procedimentosAnexados.map((p) => {
+                      const importando = importingNumero === p.numero;
+                      return (
+                        <button
+                          key={p.id}
+                          onClick={() => handleClickRelated(p.numero)}
+                          disabled={!!importingNumero}
+                          className="w-full text-left px-3 py-1.5 rounded-lg bg-gray-50 border border-gray-100 hover:border-blue-300 hover:bg-blue-50 transition-colors disabled:opacity-60 disabled:cursor-wait"
+                        >
+                          <p className="font-mono text-xs font-semibold text-gray-800">{p.numero}</p>
+                          {importando ? (
+                            <p className="text-[11px] text-blue-600 flex items-center gap-1">
+                              <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                              </svg>
+                              Importando…
+                            </p>
+                          ) : (
+                            p.tipo && <p className="text-[11px] text-gray-500 truncate">{p.tipo}</p>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -815,21 +836,35 @@ export default function ProcessDetails({ user }: Props) {
                 <div>
                   <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide mb-1.5">Origens (incluem este)</p>
                   <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
-                    {processosPai.map((p) => (
-                      <button
-                        key={p.id}
-                        onClick={() => handleClickRelated(p.numero)}
-                        className="w-full text-left px-3 py-1.5 rounded-lg bg-gray-50 border border-gray-100 hover:border-amber-300 hover:bg-amber-50 transition-colors"
-                      >
-                        <div className="flex items-center gap-2">
-                          <p className="font-mono text-xs font-semibold text-gray-800 hover:text-amber-700">{p.numero}</p>
-                          {p.statusSistema === 'finalizado' && (
-                            <span className="text-[10px] bg-red-50 text-red-600 px-1.5 py-0.5 rounded-full font-medium">Finalizado</span>
+                    {processosPai.map((p) => {
+                      const importando = importingNumero === p.numero;
+                      return (
+                        <button
+                          key={p.id}
+                          onClick={() => handleClickRelated(p.numero)}
+                          disabled={!!importingNumero}
+                          className="w-full text-left px-3 py-1.5 rounded-lg bg-gray-50 border border-gray-100 hover:border-amber-300 hover:bg-amber-50 transition-colors disabled:opacity-60 disabled:cursor-wait"
+                        >
+                          <div className="flex items-center gap-2">
+                            <p className="font-mono text-xs font-semibold text-gray-800">{p.numero}</p>
+                            {p.statusSistema === 'finalizado' && (
+                              <span className="text-[10px] bg-red-50 text-red-600 px-1.5 py-0.5 rounded-full font-medium">Finalizado</span>
+                            )}
+                          </div>
+                          {importando ? (
+                            <p className="text-[11px] text-blue-600 flex items-center gap-1">
+                              <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                              </svg>
+                              Importando…
+                            </p>
+                          ) : (
+                            p.tipo && <p className="text-[11px] text-gray-500 truncate">{p.tipo}</p>
                           )}
-                        </div>
-                        {p.tipo && <p className="text-[11px] text-gray-500 truncate">{p.tipo}</p>}
-                      </button>
-                    ))}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
