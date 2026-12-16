@@ -74,7 +74,7 @@ export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo
         resumo: onlyWithoutResumo ? '0' : onlyStaleResumo ? 'desatualizado' : 'all',
         andamentos: semAndamentos ? '0' : 'all',
         documentos: semDocumentos ? '0' : 'all',
-        tipo: tipoFilter.length === 1 ? tipoFilter[0] : undefined,
+        tipo: tipoFilter.length > 0 ? tipoFilter.join(',') : undefined,
         nivelAcesso: nivelFilter,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
@@ -82,14 +82,10 @@ export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo
         dir: sortDir,
       });
       if (reqId !== requestIdRef.current) return; // resposta antiga — descarta
-      let filtered = res.processes;
-      if (tipoFilter.length > 1) {
-        filtered = filtered.filter((p) => tipoFilter.includes(p.tipo || ''));
-      }
-      setData(filtered);
+      setData(res.processes);
       setBuscaAmpliada(res.buscaAmpliada);
-      setTotal(tipoFilter.length > 1 ? filtered.length : res.total);
-      setTotalPages(tipoFilter.length > 1 ? Math.ceil(filtered.length / perPage) : res.totalPages || 1);
+      setTotal(res.total);
+      setTotalPages(res.totalPages || 1);
     } catch (e) {
       if (reqId === requestIdRef.current) setData([]);
     } finally {

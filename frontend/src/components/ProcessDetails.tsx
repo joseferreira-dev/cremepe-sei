@@ -1,9 +1,10 @@
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { User, Process, ProcessStatus, Annotation, Tag } from '../types';
 import { getProcess, listAnnotations, createAnnotation, updateAnnotation, deleteAnnotation, syncProcess, updateProcess, generateSummary, saveSummary, getResumoFonte, listTags, deleteProcess, findProcessByNumero, createProcess, listProcessosPai, registrarExportacao, type ProcessoPai } from '../api';
 import { formatDataPtBR } from '../utils/date';
 import { cleanSeiText } from '../utils/text';
+import { criarGuardaResposta } from '../utils/staleGuard';
 import { useDialog } from './ui/Dialog';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -74,6 +75,11 @@ export default function ProcessDetails({ user }: Props) {
   const { id: processId } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const dialog = useDialog();
+  // Guarda de respostas obsoletas ao trocar de processo (C1): só a rodada mais
+  // recente escreve estado; além disso todo o estado do processo anterior é
+  // resetado na troca (C2 — nada de A pode vazar/ser salvo em B).
+  const guardaRef = useRef(criarGuardaResposta());
+  const guarda = guardaRef.current;
   const [process, setProcess] = useState<Process | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
@@ -108,21 +114,57 @@ export default function ProcessDetails({ user }: Props) {
   const [exportingPdf, setExportingPdf] = useState(false);
 
   useEffect(() => {
-    if (!processId) { setNotFound(true); return; }
+    const rodada = guarda.proxima();
+
+    // Reseta TUDO o que é do processo anterior (C2): rascunhos, preview,
+    // upload e diálogos — o conteúdo de A nunca pode ser salvo em B.
     setNotFound(false);
+    setProcess(null);
+    setResumo('');
+    setResumoPreview(null);
+    setEditingPreview(false);
+    setShowPreviewModal(false);
+    setResumoFonteGerado(null);
+    setShowUploadModal(false);
+    setUploadFiles([]);
+    setResumoManualText('');
+    setGeneratingResume(false);
+    setNewAnnotation('');
+    setAnnotations([]);
+    setEditingAnnotation(null);
+    setEditAnnotationText('');
     setProcessosPai([]);
+    setShowFonteDialog(false);
+    setFonteTexto(null);
+    setFonteLoading(false);
+    setEditResumoText('');
+    setShowEditResumoModal(false);
+    setShowAndamentosDialog(false);
+    setShowAllAnotacoes(false);
+    setSyncLoading(false);
+    setSavingResume(false);
+    setSavingEditResumo(false);
+    setImportingNumero(null);
+
+    if (!processId) { setNotFound(true); return; }
+
+    const vigente = () => guarda.vigente(rodada);
+
     getProcess(processId)
       .then((p) => {
+        if (!vigente()) return; // resposta de rodada anterior — descarta (C1)
         setProcess(p);
         setResumo(p.resumoIa ?? '');
       })
-      .catch(() => setNotFound(true));
-    listAnnotations(processId).then((a) => setAnnotations(Array.isArray(a) ? a : [])).catch(() => {});
+      .catch(() => { if (vigente()) setNotFound(true); });
+    listAnnotations(processId)
+      .then((a) => { if (vigente()) setAnnotations(Array.isArray(a) ? a : []); })
+      .catch(() => {});
     listTags().then((t) => setAvailTags(t)).catch(() => {});
     listProcessosPai(processId)
-      .then(setProcessosPai)
+      .then((ps) => { if (vigente()) setProcessosPai(ps); })
       .catch(() => {});
-  }, [processId]);
+  }, [processId, guarda]);
 
   if (notFound || !process) {
     return (
@@ -139,24 +181,28 @@ export default function ProcessDetails({ user }: Props) {
 
   const handleAddAnnotation = async () => {
     if (!newAnnotation.trim() || !process) return;
+    const rodada = guarda.atual();
     try {
       const ann = await createAnnotation(process.id, newAnnotation);
+      if (!guarda.vigente(rodada)) return;
       setAnnotations([ann, ...annotations]);
       setNewAnnotation('');
     } catch (e: any) {
-      dialog.error(e?.message || 'Erro ao salvar anotação.');
+      if (guarda.vigente(rodada)) dialog.error(e?.message || 'Erro ao salvar anotação.');
     }
   };
 
   const handleUpdateAnnotation = async () => {
     if (!editingAnnotation || !editAnnotationText.trim() || !process) return;
+    const rodada = guarda.atual();
     try {
       const updated = await updateAnnotation(process.id, editingAnnotation.id, editAnnotationText);
+      if (!guarda.vigente(rodada)) return;
       setAnnotations(annotations.map((a) => (a.id === editingAnnotation.id ? updated : a)));
       setEditingAnnotation(null);
       setEditAnnotationText('');
     } catch (e: any) {
-      dialog.error(e?.message || 'Erro ao atualizar anotação.');
+      if (guarda.vigente(rodada)) dialog.error(e?.message || 'Erro ao atualizar anotação.');
     }
   };
 
@@ -164,11 +210,13 @@ export default function ProcessDetails({ user }: Props) {
     if (!process) return;
     const ok = await dialog.confirm('Tem certeza que deseja excluir esta anotação?');
     if (!ok) return;
+    const rodada = guarda.atual();
     try {
       await deleteAnnotation(process.id, ann.id);
+      if (!guarda.vigente(rodada)) return;
       setAnnotations(annotations.filter((a) => a.id !== ann.id));
     } catch (e: any) {
-      dialog.error(e?.message || 'Erro ao excluir anotação.');
+      if (guarda.vigente(rodada)) dialog.error(e?.message || 'Erro ao excluir anotação.');
     }
   };
 
@@ -184,6 +232,7 @@ export default function ProcessDetails({ user }: Props) {
       );
       return;
     }
+    const rodada = guarda.atual();
     setGeneratingResume(true);
     try {
       // Em caso de erro, o diálogo oferece "Tentar novamente" (reenvia o MESMO
@@ -193,6 +242,7 @@ export default function ProcessDetails({ user }: Props) {
       for (;;) {
         try {
           const { resumo: generated, textoFonte } = await generateSummary(process.id, uploadFiles, resumoManualText);
+          if (!guarda.vigente(rodada)) return; // trocou de processo no meio da geração
           setResumoFonteGerado(textoFonte ?? null);
           setResumoPreview(generated);
           setEditingPreview(false);
@@ -202,30 +252,33 @@ export default function ProcessDetails({ user }: Props) {
           setResumoManualText('');
           return;
         } catch (e: any) {
+          if (!guarda.vigente(rodada)) return; // não oferece retry p/ conteúdo de outro processo
           const tentarNovamente = await dialog.errorRetry(e?.message || 'Erro ao gerar resumo.');
           if (!tentarNovamente) return;
         }
       }
     } finally {
-      setGeneratingResume(false);
+      if (guarda.vigente(rodada)) setGeneratingResume(false);
     }
   };
 
   const handleSaveResume = async () => {
     if (!process || !resumoPreview) return;
+    const rodada = guarda.atual();
     setSavingResume(true);
     try {
       await saveSummary(process.id, resumoPreview, resumoFonteGerado ?? undefined);
+      if (!guarda.vigente(rodada)) return; // resumo salvo no processo ANTIGO — não toca no novo
       setResumoFonteGerado(null);
       setResumo(resumoPreview);
-      await getProcess(process.id).then(setProcess);
+      await getProcess(process.id).then((p) => { if (guarda.vigente(rodada)) setProcess(p); });
       setShowPreviewModal(false);
       setResumoPreview(null);
       dialog.success('Resumo salvo com sucesso!');
     } catch (e: any) {
-      dialog.error(e?.message || 'Erro ao salvar resumo.');
+      if (guarda.vigente(rodada)) dialog.error(e?.message || 'Erro ao salvar resumo.');
     } finally {
-      setSavingResume(false);
+      if (guarda.vigente(rodada)) setSavingResume(false);
     }
   };
 
@@ -251,34 +304,40 @@ export default function ProcessDetails({ user }: Props) {
       dialog.alert('O resumo não pode estar vazio.');
       return;
     }
+    const rodada = guarda.atual();
     setSavingEditResumo(true);
     try {
       await saveSummary(process.id, editResumoText);
+      if (!guarda.vigente(rodada)) return; // edição era do processo anterior
       setResumo(editResumoText);
-      await getProcess(process.id).then(setProcess);
+      await getProcess(process.id).then((p) => { if (guarda.vigente(rodada)) setProcess(p); });
       setShowEditResumoModal(false);
       dialog.success('Resumo atualizado com sucesso!');
     } catch (e: any) {
-      dialog.error(e?.message || 'Erro ao salvar resumo.');
+      if (guarda.vigente(rodada)) dialog.error(e?.message || 'Erro ao salvar resumo.');
     } finally {
-      setSavingEditResumo(false);
+      if (guarda.vigente(rodada)) setSavingEditResumo(false);
     }
   };
 
   const handleSync = async () => {
     if (!process) return;
+    const rodada = guarda.atual();
     setSyncLoading(true);
     try {
       const updated = await syncProcess(process.id);
+      if (!guarda.vigente(rodada)) return; // trocou de processo no meio do sync
       setProcess(updated);
       // A sincronização pode trazer novos vínculos (ex.: "Anexado ao processo X")
       // — refaz a busca de pais para exibir sem esperar remontar a página.
-      listProcessosPai(process.id).then(setProcessosPai).catch(() => {});
+      listProcessosPai(process.id)
+        .then((ps) => { if (guarda.vigente(rodada)) setProcessosPai(ps); })
+        .catch(() => {});
       dialog.success('Processo sincronizado com o SEI.');
     } catch (e: any) {
-      dialog.error(e?.message || 'Erro ao sincronizar com o SEI.');
+      if (guarda.vigente(rodada)) dialog.error(e?.message || 'Erro ao sincronizar com o SEI.');
     } finally {
-      setSyncLoading(false);
+      if (guarda.vigente(rodada)) setSyncLoading(false);
     }
   };
 
@@ -333,14 +392,14 @@ export default function ProcessDetails({ user }: Props) {
     setImportingNumero(numero);
     try {
       const created = await createProcess(numero);
-      navigate('/processo/' + created.id);
+      if (guarda.vigente(guarda.atual())) navigate('/processo/' + created.id);
     } catch (e: any) {
       // A criação pode ter terminado em paralelo (cliques repetidos antes do
       // estado de loading): se o processo já existe agora, navega em vez de
       // exibir erro depois de a importação ter sido concluída.
       const encontrado = await findProcessByNumero(numero).catch(() => null);
       if (encontrado) {
-        navigate('/processo/' + encontrado.id);
+        if (guarda.vigente(guarda.atual())) navigate('/processo/' + encontrado.id);
         return;
       }
       dialog.error(e?.message || 'Erro ao cadastrar processo.');

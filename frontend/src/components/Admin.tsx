@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { User, SyncLog, AuditoriaLog, SistemaInfo, Paginacao } from '../types';
 import {
@@ -18,6 +18,7 @@ import {
   type SeiUnidade,
 } from '../api';
 import { formatDataPtBR } from '../utils/date';
+import { criarGuardaResposta } from '../utils/staleGuard';
 import { useDialog } from './ui/Dialog';
 import MultiSelectDialog from './ui/MultiSelectDialog';
 
@@ -86,6 +87,10 @@ function Pagination({ p, onPage }: { p: Paginacao | null; onPage: (n: number) =>
 
 export default function Admin({ user, onUserUpdated }: Props) {
   const dialog = useDialog();
+  // Guarda de resposta obsoleta para logs e auditoria (filtros/páginas rápidos
+  // não deixam respostas antigas sobrescreverem as listas atuais).
+  const guardaRef = useRef(criarGuardaResposta());
+  const guarda = guardaRef.current;
   const navigate = useNavigate();
   const [section, setSection] = useState<'users' | 'sei' | 'logs' | 'audit' | 'sistema'>('users');
 
@@ -170,17 +175,19 @@ export default function Admin({ user, onUserUpdated }: Props) {
 
   // ---- Logs: carregamento e debounce de busca ----
   const loadLogs = useCallback(async () => {
+    const rodada = guarda.proxima();
     setLogsLoading(true);
     try {
       const res = await listLogs(logFilters);
+      if (!guarda.vigente(rodada)) return;
       setLogs(res.logs);
       setLogsPagination(res.pagination);
     } catch {
-      setLogs([]);
+      if (guarda.vigente(rodada)) setLogs([]);
     } finally {
-      setLogsLoading(false);
+      if (guarda.vigente(rodada)) setLogsLoading(false);
     }
-  }, [logFilters]);
+  }, [logFilters, guarda]);
 
   useEffect(() => {
     if (section === 'logs') loadLogs();
@@ -196,15 +203,17 @@ export default function Admin({ user, onUserUpdated }: Props) {
   // ---- Auditoria ----
   useEffect(() => {
     if (section !== 'audit') return;
+    const rodada = guarda.proxima();
     setAuditLoading(true);
     listAuditoria({ search: auditSearch, page: auditPage, limit: 20 })
       .then((r) => {
+        if (!guarda.vigente(rodada)) return;
         setAuditLogs(r.logs);
         setAuditPagination(r.pagination);
       })
       .catch(() => {})
-      .finally(() => setAuditLoading(false));
-  }, [section, auditPage, auditSearch]);
+      .finally(() => { if (guarda.vigente(rodada)) setAuditLoading(false); });
+  }, [section, auditPage, auditSearch, guarda]);
 
   useEffect(() => {
     const t = setTimeout(() => {

@@ -445,7 +445,8 @@ O detalhe do processo traz limite inicial de anotações visíveis com "Mostrar 
 | `resumo`              | `1` = com resumo, `0` = sem                                                                 |
 | `andamentos=0`        | Só processos sem andamentos (`andamentos = "[]"`) — combinado com `documentos=0`, as **duas** condições valem (ANDadas) |
 | `documentos=0`        | Só processos cujos andamentos não citam "Documento"                                         |
-| `tipo`, `nivelAcesso` | Igualdade exata                                                                             |
+| `tipo`                | Igualdade exata; aceita **lista** separada por vírgula (`A,B` = OR aplicado no servidor) |
+| `nivelAcesso`         | Igualdade exata                                                                             |
 | `dateFrom`, `dateTo`  | Filtro sobre `dataAutuacao` (formato `DD/MM/AAAA` convertido para comparar com `YYYY-MM-DD`) |
 | `sort`, `dir`         | `numeroSei`, `especificacao`, `dataAutuacao`, `createdAt`                                   |
 

@@ -1,7 +1,8 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Process } from '../types';
 import { listProcesses, listStalledProcesses } from '../api';
+import { criarGuardaResposta } from '../utils/staleGuard';
 import {
   BarChart,
   Bar,
@@ -74,13 +75,19 @@ export default function Dashboard() {
   const [dateTo, setDateTo] = useState('');
   const [stalledCount, setStalledCount] = useState<number | null>(null);
 
+  // Guarda de resposta obsoleta: trocas rápidas de período/aba não deixam uma
+  // resposta antiga (fetchAll paginado, lento) sobrescrever o período novo.
+  const guardaRef = useRef(criarGuardaResposta());
+  const guarda = guardaRef.current;
+
   const loadData = useCallback(() => {
+    const rodada = guarda.proxima();
     setLoading(true);
     fetchAll(dateFrom, dateTo)
-      .then(setProcesses)
-      .catch(() => setProcesses([]))
-      .finally(() => setLoading(false));
-  }, [dateFrom, dateTo]);
+      .then((ps) => { if (guarda.vigente(rodada)) setProcesses(ps); })
+      .catch(() => { if (guarda.vigente(rodada)) setProcesses([]); })
+      .finally(() => { if (guarda.vigente(rodada)) setLoading(false); });
+  }, [dateFrom, dateTo, guarda]);
 
   useEffect(() => {
     loadData();

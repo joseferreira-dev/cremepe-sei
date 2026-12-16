@@ -521,7 +521,11 @@ router.get("/", async (req: Request, res: Response) => {
     aplicarFiltrosAndamentosDocumentos(where, andamentos, documentos);
 
     if (tipo && tipo !== "all") {
-      where.tipo = tipo;
+      // Lista separada por vírgula (filtro multi-tipo do frontend) — o backend
+      // aplica no servidor para paginação/total corretos em todas as páginas.
+      const tipos = tipo.split(",").map((s) => s.trim()).filter(Boolean);
+      if (tipos.length === 1) where.tipo = tipos[0];
+      else if (tipos.length > 1) where.AND = [...(where.AND || []), { tipo: { in: tipos } }];
     }
 
     if (nivelAcesso && nivelAcesso !== "all") {

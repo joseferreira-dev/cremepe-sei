@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { listProcesses, syncBatch, syncProcess, listUnidades, type SeiUnidade } from '../api';
 import type { Process, User } from '../types';
 import { formatDataPtBR } from '../utils/date';
+import { criarGuardaResposta } from '../utils/staleGuard';
 import { useDialog } from './ui/Dialog';
 import MultiSelectDialog from './ui/MultiSelectDialog';
 import Pagination from './ui/Pagination';
@@ -25,6 +26,10 @@ function tempoDesde(dataIso: string | null): string {
 export default function SyncPage({ user }: { user: User }) {
   const navigate = useNavigate();
   const dialog = useDialog();
+  // Guarda de resposta obsoleta: só a última rodada de filtros/página escreve
+  // a tabela (mesmo padrão do ProcessList).
+  const guardaRef = useRef(criarGuardaResposta());
+  const guarda = guardaRef.current;
   const [processes, setProcesses] = useState<Process[]>([]);
   const [total, setTotal] = useState(0);
   const [totalAndamento, setTotalAndamento] = useState(0);
@@ -65,6 +70,7 @@ export default function SyncPage({ user }: { user: User }) {
   }, []);
 
   const load = useCallback(async () => {
+    const rodada = guarda.proxima();
     setLoading(true);
     try {
       const filterParams = {
@@ -73,7 +79,7 @@ export default function SyncPage({ user }: { user: User }) {
         search: searchQuery,
         status: statusFilter,
         unit: unitFilter.length > 0 ? unitFilter.join(',') : 'all',
-        tipo: tipoFilter.length === 1 ? tipoFilter[0] : undefined,
+        tipo: tipoFilter.length > 0 ? tipoFilter.join(',') : undefined,
         nivelAcesso: nivelFilter,
         andamentos: semAndamentos ? '0' : 'all',
         dateFrom: dateFrom || undefined,
@@ -87,21 +93,18 @@ export default function SyncPage({ user }: { user: User }) {
         listProcesses(andamentoParams),
         listProcesses(concluidosParams),
       ]);
-      let filtered = res.processes;
-      if (tipoFilter.length > 1) {
-        filtered = filtered.filter((p) => tipoFilter.includes(p.tipo || ''));
-      }
-      setProcesses(filtered);
-      setTotal(tipoFilter.length > 1 ? filtered.length : res.total);
-      setTotalPages(tipoFilter.length > 1 ? Math.ceil(filtered.length / perPage) : res.totalPages);
+      if (!guarda.vigente(rodada)) return; // resposta da rodada anterior — descarta
+      setProcesses(res.processes);
+      setTotal(res.total);
+      setTotalPages(res.totalPages || 1);
       setTotalAndamento(resAndamento.total);
       setTotalConcluidos(resConcluidos.total);
     } catch {
-      setProcesses([]);
+      if (guarda.vigente(rodada)) setProcesses([]);
     } finally {
-      setLoading(false);
+      if (guarda.vigente(rodada)) setLoading(false);
     }
-  }, [page, perPage, searchQuery, statusFilter, unitFilter, tipoFilter, nivelFilter, dateFrom, dateTo, semAndamentos]);
+  }, [page, perPage, searchQuery, statusFilter, unitFilter, tipoFilter, nivelFilter, dateFrom, dateTo, semAndamentos, guarda]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -114,7 +117,8 @@ export default function SyncPage({ user }: { user: User }) {
     setSyncingAll(true);
     setSyncProgress({ done: 0, total });
     let erros = 0;
-    let synced = 0;
+    let pulados = 0;
+    let sincronizados = 0;
     try {
       let pageToFetch = 1;
       let hasMore = true;
@@ -125,7 +129,7 @@ export default function SyncPage({ user }: { user: User }) {
           status: statusFilter,
           search: searchQuery,
           unit: unitFilter.length > 0 ? unitFilter.join(',') : 'all',
-          tipo: tipoFilter.length === 1 ? tipoFilter[0] : undefined,
+          tipo: tipoFilter.length > 0 ? tipoFilter.join(',') : undefined,
           nivelAcesso: nivelFilter,
           andamentos: semAndamentos ? '0' : 'all',
           dateFrom: dateFrom || undefined,
@@ -137,17 +141,24 @@ export default function SyncPage({ user }: { user: User }) {
         for (let i = 0; i < ids.length; i += SUB_LOTE) {
           const subLote = ids.slice(i, i + SUB_LOTE);
           const result = await syncBatch(subLote);
-          const falhas = result.results.filter((r) => r.status === "error");
-          erros += falhas.length;
-          synced += result.results.length;
-          setSyncProgress({ done: synced, total });
+          // "skipped" (ex.: finalizado sem permissão) NÃO é sucesso nem falha —
+          // é contado à parte para a mensagem final não mentir.
+          for (const r of result.results) {
+            if (r.status === 'error') erros++;
+            else if (r.status === 'skipped') pulados++;
+            else sincronizados++;
+          }
+          setSyncProgress({ done: sincronizados + pulados + erros, total });
         }
         hasMore = sindicaveis.length === 500;
         pageToFetch++;
       }
-      let msg = erros > 0
-        ? `Sincronização concluída. ${erros} processo(s) falharam.`
-        : 'Todos os processos filtrados foram sincronizados com sucesso.';
+      const partes = [`${sincronizados} sincronizado(s)`];
+      if (pulados > 0) partes.push(`${pulados} pulado(s)`);
+      if (erros > 0) partes.push(`${erros} falha(s)`);
+      const msg = erros === 0 && pulados === 0
+        ? 'Todos os processos filtrados foram sincronizados com sucesso.'
+        : `Sincronização concluída: ${partes.join(', ')}.`;
       dialog.success(msg);
       load();
     } catch (e: any) {
