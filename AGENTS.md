@@ -16,7 +16,7 @@ Sistema de Gestão de Processos do CREMEPE: frontend em React + Vite + Tailwind 
 
 ## Dev server
 
-Os servidores são iniciados manualmente. Veja o `README.md` na raiz.
+Na raiz do projeto, `npm run dev` sobe **backend (porta 8000) e frontend (porta 8443) juntos** (via `concurrently`; encerra os dois ao sair). Dependências: `npm install` na raiz + `pnpm install` em `backend/` e `frontend/`. Separadamente, cada pasta mantém seu `pnpm dev`. Detalhes no `README.md` na raiz.
 
 ## Styling
 

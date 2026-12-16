@@ -144,6 +144,19 @@ pnpm build        # gera a pasta dist/
 pnpm preview      # serve o build (porta 8443 por padrão)
 ```
 
+## Iniciar o sistema (front + back)
+
+Com as dependências instaladas (raiz, `backend/` e `frontend/`) e o `.env` configurado, **um único comando na raiz** sobe os dois servidores:
+
+```bash
+npm run dev
+```
+
+- **Backend** (`tsx watch`, porta **8000**) e **frontend** (`vite`, porta **8443**) rodam em paralelo com prefixos `[back]`/`[front]` no console.
+- O `concurrently` encerra **ambos** quando um dos lados sai (Ctrl+C no terminal encerra tudo).
+
+Para rodar cada um separadamente (como antes), use `pnpm dev` dentro de `backend/` e `frontend/`.
+
 ## Scripts úteis
 
 ### Backend (`backend/`)
