@@ -612,7 +612,7 @@ Validação extra: regex `/^\/processo\/[a-f0-9-]+$/` é aceita como detalhe; de
 | DELETE     | `/:id`                       | Exclui (admin)                                           |
 | POST       | `/:id/sincronizar`           | Sincroniza com SEI                                       |
 | GET        | `/:id/andamentos`            | Andamentos **ao vivo** do SEI                            |
-| GET        | `/:id/pais`                  | Processos que anexam este (busca reversa)                |
+| GET        | `/:id/pais`                  | Processos que anexam este (busca reversa sobre os vínculos atuais do pai) |
 | POST       | `/:id/resumo`                | Gera resumo (multipart: `files`, `textoManual`) — preview |
 | POST       | `/:id/resumo/save`           | Salva `{ resumo, textoFonte? }` (fonte: grava/remove/mantém) |
 | GET        | `/:id/resumo`                | Resumo salvo                                             |

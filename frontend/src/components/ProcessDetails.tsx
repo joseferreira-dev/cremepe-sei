@@ -269,6 +269,9 @@ export default function ProcessDetails({ user }: Props) {
     try {
       const updated = await syncProcess(process.id);
       setProcess(updated);
+      // A sincronização pode trazer novos vínculos (ex.: "Anexado ao processo X")
+      // — refaz a busca de pais para exibir sem esperar remontar a página.
+      listProcessosPai(process.id).then(setProcessosPai).catch(() => {});
       dialog.success('Processo sincronizado com o SEI.');
     } catch (e: any) {
       dialog.error(e?.message || 'Erro ao sincronizar com o SEI.');

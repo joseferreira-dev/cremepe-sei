@@ -828,6 +828,9 @@ router.get("/:id/pais", async (req: Request, res: Response) => {
       }
     });
 
+    // Fonte única: vínculos atuais do pai (procedimentos_anexados). Nada é
+    // derivado dos andamentos do filho — "Anexado ao processo X" é histórico e
+    // o processo pode ter sido desanexado depois (ex.: anexado por engano).
     res.json({
       pais: pais.map((p) => ({ id: p.id, numero: p.numeroSei, tipo: p.tipo, statusSistema: p.statusSistema })),
     });
