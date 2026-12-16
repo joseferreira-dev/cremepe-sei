@@ -23,7 +23,7 @@ function AppRoutes({ user, setUser, onLogout }: { user: User; setUser: (u: User)
 
   useEffect(() => {
     // Redireciona para dashboard se a URL não existe
-    const validPaths = ['/', '/processos', '/processos/sem-resumo', '/novo-processo', '/etiquetas', '/relatorios', '/sincronizacao', '/parados', '/administracao', '/perfil', '/sugestao-encaminhamento'];
+    const validPaths = ['/', '/processos', '/processos/sem-resumo', '/processos/desatualizados', '/novo-processo', '/etiquetas', '/relatorios', '/sincronizacao', '/parados', '/administracao', '/perfil', '/sugestao-encaminhamento'];
     const isProcessDetails = /^\/processo\/[a-f0-9-]+$/.test(location.pathname);
     if (!validPaths.includes(location.pathname) && !isProcessDetails && location.pathname !== '/') {
       navigate('/', { replace: true });
@@ -36,6 +36,7 @@ function AppRoutes({ user, setUser, onLogout }: { user: User; setUser: (u: User)
         <Route path="/" element={<Dashboard />} />
         <Route path="/processos" element={<ProcessList />} />
         <Route path="/processos/sem-resumo" element={<ProcessList onlyWithoutResumo />} />
+        <Route path="/processos/desatualizados" element={<ProcessList onlyStaleResumo />} />
         <Route path="/processo/:id" element={<ProcessDetails user={user} />} />
         <Route path="/novo-processo" element={<NewProcess />} />
         <Route path="/sugestao-encaminhamento" element={<RoutingSuggestion />} />

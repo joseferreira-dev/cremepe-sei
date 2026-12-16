@@ -22,6 +22,7 @@ const navItems: NavItem[] = [
   { path: '/sugestao-encaminhamento', label: 'Encaminhar', icon: <MenuIcon d="M4 12h16m-6-6l6 6-6 6" /> },
   { path: '/sincronizacao', label: 'Sincronização', icon: <MenuIcon d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /> },
   { path: '/processos/sem-resumo', label: 'Sem Resumo', icon: <MenuIcon d="M7 3h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2zM12 9v4m0 3h.01" /> },
+  { path: '/processos/desatualizados', label: 'Desatualizados', icon: <MenuIcon d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" /> },
   { path: '/parados', label: 'Processos Parados', icon: <MenuIcon d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /> },
   { path: '/relatorios', label: 'Relatórios', icon: <MenuIcon d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /> },
   { path: '/etiquetas', label: 'Tags', icon: <MenuIcon d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" /> },

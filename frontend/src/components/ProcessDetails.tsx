@@ -1223,13 +1223,22 @@ export default function ProcessDetails({ user }: Props) {
       )}
 
       {/* Preview Resumo Modal */}
-      {showPreviewModal && resumoPreview && (
+      {showPreviewModal && resumoPreview && (() => {
+        // Com resumo já existente, exibe os dois lado a lado para comparar
+        // antes da substituição (Salvar → "Substituir").
+        const comparar = resumo.trim().length > 0;
+        return (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl">
+          <div className={`bg-white rounded-2xl w-full shadow-2xl ${comparar ? 'max-w-5xl' : 'max-w-2xl'}`}>
             <div className="flex items-center justify-between p-6 border-b border-gray-100">
-              <h2 className="text-sm font-semibold text-gray-800 uppercase tracking-wide" style={{ fontFamily: "'Outfit', sans-serif" }}>
-                Pré-visualização do Resumo
-              </h2>
+              <div>
+                <h2 className="text-sm font-semibold text-gray-800 uppercase tracking-wide" style={{ fontFamily: "'Outfit', sans-serif" }}>
+                  {comparar ? 'Comparação de Resumos' : 'Pré-visualização do Resumo'}
+                </h2>
+                {comparar && (
+                  <p className="text-[11px] text-gray-400 mt-0.5">Novo resumo ao lado do atual — confira antes de substituir</p>
+                )}
+              </div>
               <button onClick={() => { setShowPreviewModal(false); setResumoPreview(null); setEditingPreview(false); }} className="text-gray-400 hover:text-gray-600">
                 <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -1237,7 +1246,27 @@ export default function ProcessDetails({ user }: Props) {
               </button>
             </div>
             <div className="p-6">
-              {editingPreview ? (
+              {comparar ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-gray-50 rounded-xl p-4 max-h-[60vh] overflow-y-auto">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Resumo atual</p>
+                    <p className="text-sm text-gray-700 whitespace-pre-wrap break-words leading-relaxed">{resumo}</p>
+                  </div>
+                  <div className="bg-gray-50 rounded-xl p-4 max-h-[60vh] overflow-y-auto" style={{ outline: '1px solid rgba(0, 156, 96, 0.25)' }}>
+                    <p className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: '#009C60' }}>Novo resumo</p>
+                    {editingPreview ? (
+                      <textarea
+                        value={resumoPreview}
+                        onChange={(e) => setResumoPreview(e.target.value)}
+                        className="w-full h-56 bg-transparent resize-none focus:outline-none text-sm text-gray-800 leading-relaxed"
+                        placeholder="Edite o resumo aqui…"
+                      />
+                    ) : (
+                      <p className="text-sm text-gray-800 whitespace-pre-wrap break-words leading-relaxed">{resumoPreview}</p>
+                    )}
+                  </div>
+                </div>
+              ) : editingPreview ? (
                 <div className="bg-gray-50 rounded-xl p-5">
                   <textarea
                     value={resumoPreview}
@@ -1277,12 +1306,13 @@ export default function ProcessDetails({ user }: Props) {
                 className="flex-1 py-2 text-white rounded-lg text-sm font-medium disabled:opacity-50"
                 style={{ background: '#009C60' }}
               >
-                {savingResume ? 'Salvando…' : 'Salvar'}
+                {savingResume ? 'Salvando…' : comparar ? 'Substituir' : 'Salvar'}
               </button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Fonte do Resumo Dialog */}
       {showFonteDialog && (

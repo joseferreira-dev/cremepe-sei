@@ -414,6 +414,30 @@ router.get("/", async (req: Request, res: Response) => {
       ];
     } else if (resumo === "0") {
       where.resumoIa = null;
+    } else if (resumo === "desatualizado") {
+      // Resumo gerado ANTES do andamento mais recente do processo. Compara o
+      // resumo_gerado_em (epoch ms, UTC) com o maior dataHora de andamento
+      // ("DD/MM/YYYY HH:MM:SS", horário local UTC-3 → subtrai 3h).
+      const desatualizados = await prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT p.id
+        FROM processes p
+        WHERE p.resumo_ia IS NOT NULL
+          AND TRIM(p.resumo_ia) <> ''
+          AND p.resumo_gerado_em IS NOT NULL
+          AND CAST(p.resumo_gerado_em AS INTEGER) <
+              CASE WHEN json_valid(p.andamentos) THEN COALESCE((
+                SELECT MAX(
+                  (julianday(
+                     substr(json_extract(j.value, '$.dataHora'), 7, 4) || '-' ||
+                     substr(json_extract(j.value, '$.dataHora'), 4, 2) || '-' ||
+                     substr(json_extract(j.value, '$.dataHora'), 1, 2) || ' ' ||
+                     substr(json_extract(j.value, '$.dataHora'), 12, 8)
+                   ) - 2440587.5) * 86400 - 10800) * 1000
+                FROM json_each(p.andamentos) AS j
+                WHERE length(json_extract(j.value, '$.dataHora')) = 19
+              ), -1) ELSE -1 END
+      `;
+      where.AND = [...(where.AND || []), { id: { in: desatualizados.map((r) => r.id) } }];
     }
 
     const andamentos = req.query.andamentos as string | undefined;

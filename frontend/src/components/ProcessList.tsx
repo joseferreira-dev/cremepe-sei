@@ -9,6 +9,7 @@ import Pagination from './ui/Pagination';
 
 interface Props {
   onlyWithoutResumo?: boolean;
+  onlyStaleResumo?: boolean;
 }
 
 const statusConfig: Record<ProcessStatus, { label: string; color: string; bg: string }> = {
@@ -16,7 +17,7 @@ const statusConfig: Record<ProcessStatus, { label: string; color: string; bg: st
   finalizado: { label: 'Finalizado', color: '#065F46', bg: '#D1FAE5' },
 };
 
-export default function ProcessList({ onlyWithoutResumo = false }: Props) {
+export default function ProcessList({ onlyWithoutResumo = false, onlyStaleResumo = false }: Props) {
   const navigate = useNavigate();
   const dialog = useDialog();
   const [search, setSearch] = useState('');
@@ -65,7 +66,7 @@ export default function ProcessList({ onlyWithoutResumo = false }: Props) {
         search: searchQuery,
         status: statusFilter,
         unit: unitFilter.length > 0 ? unitFilter.join(',') : 'all',
-        resumo: onlyWithoutResumo ? '0' : 'all',
+        resumo: onlyWithoutResumo ? '0' : onlyStaleResumo ? 'desatualizado' : 'all',
         andamentos: semAndamentos ? '0' : 'all',
         documentos: semDocumentos ? '0' : 'all',
         tipo: tipoFilter.length === 1 ? tipoFilter[0] : undefined,
@@ -86,7 +87,7 @@ export default function ProcessList({ onlyWithoutResumo = false }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [page, perPage, searchQuery, statusFilter, unitFilter, onlyWithoutResumo, semAndamentos, semDocumentos, tipoFilter, nivelFilter, dateFrom, dateTo]);
+  }, [page, perPage, searchQuery, statusFilter, unitFilter, onlyWithoutResumo, onlyStaleResumo, semAndamentos, semDocumentos, tipoFilter, nivelFilter, dateFrom, dateTo]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -146,7 +147,7 @@ export default function ProcessList({ onlyWithoutResumo = false }: Props) {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900" style={{ fontFamily: "'Outfit', sans-serif" }}>
-            {onlyWithoutResumo ? 'Processos sem Resumo' : 'Processos'}
+            {onlyWithoutResumo ? 'Processos sem Resumo' : onlyStaleResumo ? 'Processos Desatualizados' : 'Processos'}
           </h1>
           <p className="text-gray-500 text-sm mt-1">{total} processo(s) encontrado(s)</p>
           {buscaAmpliada && (

@@ -402,7 +402,7 @@ flowchart LR
 
 - Detalhe do processo (seção **Resumo**, com data/hora de geração).
 - Botão **Fonte** nessa seção (ao lado de *Editar*/*Regenerar*): abre diálogo com o texto que originou o resumo (`GET /:id/resumo/fonte`, trazido sob demanda) + contagem de caracteres; sem fonte salva → aviso de resumo antigo.
-- Filtro `resumo=0|1` na listagem; rota especial `/processos/sem-resumo`.
+- Filtro `resumo=0|1|desatualizado` na listagem; rotas especiais `/processos/sem-resumo` e `/processos/desatualizados` (`resumo=desatualizado`: resumo gerado **antes** do andamento mais recente — comparado via SQL com o maior `dataHora` dos andamentos).
 - KPIs do Dashboard (Com/Sem Resumo) e gráficos de **Cobertura do Resumo IA** nos Relatórios.
 
 ---
@@ -465,6 +465,7 @@ Rotas de listagem especiais no frontend:
 
 - `/processos` — listagem completa com filtros + paginação + exclusão (admin).
 - `/processos/sem-resumo` — mesma listagem com `resumo=0` pré-aplicado.
+- `/processos/desatualizados` — mesma listagem com `resumo=desatualizado` pré-aplicado (aba "Desatualizados" do menu).
 
 ---
 
