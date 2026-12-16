@@ -130,14 +130,17 @@ function verificarAcessoProcesso(
   userUnitSiglas: string[],
 ): { permitido: boolean; motivo?: string } {
   if (userRole === "admin") return { permitido: true };
-  if (userRole === "assistente") {
-    const isInUserUnits = siglasDoProcesso(process).some((s) => userUnitSiglas.includes(s));
-    if (!isInUserUnits) {
-      return { permitido: false, motivo: "Acesso negado a este processo." };
-    }
+  if (userRole === "analista") {
+    // Papel conhecido de visibilidade completa — sem restrição por unidade ou
+    // nível de acesso (só as ações exclusivas de admin são negadas à parte).
+    return { permitido: true };
   }
-  // Demais papéis (ex.: analista) têm visibilidade e operação completas —
-  // sem restrição por unidade ou nível de acesso (só as ações exclusivas de admin são negadas à parte)
+  // assistente E qualquer papel desconhecido (fail-closed): acesso apenas às
+  // unidades vinculadas do usuário — um role invito no banco nunca amplia acesso.
+  const isInUserUnits = siglasDoProcesso(process).some((s) => userUnitSiglas.includes(s));
+  if (!isInUserUnits) {
+    return { permitido: false, motivo: "Acesso negado a este processo." };
+  }
   return { permitido: true };
 }
 
@@ -881,10 +884,17 @@ router.get("/:id/pais", async (req: Request, res: Response) => {
 // Create process manually
 router.post("/", async (req: Request, res: Response) => {
   try {
-    const { numeroSei } = req.body;
-
+    const numeroSei = typeof req.body.numeroSei === "string" ? req.body.numeroSei.trim() : "";
     if (!numeroSei) {
       res.status(400).json({ error: "Número do processo é obrigatório." });
+      return;
+    }
+
+    // Formato SEI validado antes de qualquer consulta SOAP: o número é
+    // interpolado no envelope XML do SEI — uma string livre permitiria injeção
+    // XML na requisição autenticada por credencial de serviço.
+    if (!/^\d{2}\.\d{1,3}\.\d{9}-\d$/.test(numeroSei)) {
+      res.status(400).json({ error: "Número do processo inválido. Formato esperado: 00.00.000000000-0." });
       return;
     }
 

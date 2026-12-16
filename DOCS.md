@@ -161,7 +161,7 @@ O banco usa `role` como string. Na prática, o código só trata **três papéis
 | `analista`   | seed / atribuído pelo admin           | **Visibilidade total igual à do admin** (lista, detalhes e processos Restritos **sem máscara**); as ações exclusivas de admin continuam negadas (exclusão, painel, sincronizar finalizado) |
 | `assistente` | criado automaticamente no 1º login AD | Vê **apenas** processos de suas unidades vinculadas                                                                              |
 
-> Os papéis efetivos são **admin, analista e assistente** — `protocolo`/`gestor` não existem (comentário do schema removido; nenhum usuário os usa). O rótulo no menu (`roleLabels`) conhece admin/assistente/analista.
+> Os papéis efetivos são **admin, analista e assistente** — `protocolo`/`gestor` não existem (comentário do schema removido; nenhum usuário os usa). O rótulo no menu (`roleLabels`) conhece admin/assistente/analista. O `role` é **validado no cadastro** (400 fora da lista) e tratado como `assistente` na leitura se estiver inválido no banco (fail-closed); o `authMiddleware` **revalida usuário/ativo/papel no banco a cada requisição** — o JWT (24h) não decide mais acesso.
 >
 > Obs.: o schema tem `@default("analista")`, o login AD cria `assistente` e o modal de usuários abre em `assistente` — três padrões diferentes (ver §22).
 

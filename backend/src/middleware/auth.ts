@@ -17,11 +17,11 @@ declare global {
   }
 }
 
-export function authMiddleware(
+export async function authMiddleware(
   req: Request,
   res: Response,
   next: NextFunction
-): void {
+): Promise<void> {
   const header = req.headers.authorization;
 
   if (!header || !header.startsWith("Bearer ")) {
@@ -31,12 +31,30 @@ export function authMiddleware(
 
   const token = header.slice(7);
 
+  let payload: AuthUser;
   try {
-    const payload = jwt.verify(token, env.JWT_SECRET) as AuthUser;
-    req.user = payload;
-    next();
+    payload = jwt.verify(token, env.JWT_SECRET) as AuthUser;
   } catch {
     res.status(401).json({ error: "Token inválido ou expirado." });
+    return;
+  }
+
+  // Revalida no banco: o payload do token vale 24h e pode estar desatualizado
+  // (usuário desativado, excluído ou rebaixado). O role servido às rotas é o do
+  // banco — nunca o embutido no token.
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: payload.userId },
+      select: { id: true, email: true, role: true, active: true },
+    });
+    if (!user || !user.active) {
+      res.status(401).json({ error: "Token inválido ou expirado." });
+      return;
+    }
+    req.user = { userId: user.id, email: user.email, role: user.role };
+    next();
+  } catch (err) {
+    next(err);
   }
 }
 

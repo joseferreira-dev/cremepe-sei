@@ -16,6 +16,8 @@ router.use(adminOnly);
 /** Mascara da chave de acesso SEI — nunca devolvida em claro pelo GET. */
 const CHAVE_MASCARADA = "********";
 const SENHA_MINIMA = 8;
+/** Papéis aceitos (fail-closed: qualquer outro valor é rejeitado). */
+const PAPEIS_VALIDOS = ["admin", "analista", "assistente"];
 
 // ---------------------------------------------------------------------------
 // Usuários
@@ -85,6 +87,11 @@ router.post("/usuarios", async (req: Request, res: Response) => {
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
       res.status(409).json({ error: "E-mail já cadastrado." });
+      return;
+    }
+
+    if (role && !PAPEIS_VALIDOS.includes(role)) {
+      res.status(400).json({ error: `Papel inválido. Use: ${PAPEIS_VALIDOS.join(", ")}.` });
       return;
     }
 
@@ -181,6 +188,10 @@ router.put("/usuarios/:id", async (req: Request, res: Response) => {
     }
 
     if (role && role !== user.role) {
+      if (!PAPEIS_VALIDOS.includes(role)) {
+        res.status(400).json({ error: `Papel inválido. Use: ${PAPEIS_VALIDOS.join(", ")}.` });
+        return;
+      }
       updateData.role = role;
       mudancas.push(`papel: ${user.role} → ${role}`);
     }
