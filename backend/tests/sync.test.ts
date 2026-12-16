@@ -1,5 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { syncSemAlteracoes } from "../src/routes/processes.js";
+import { syncSemAlteracoes, deveBuscarHistorico } from "../src/routes/processes.js";
+
+describe("deveBuscarHistorico (lote 5: eventos que o campo do SEI não conta)", () => {
+  const base = { andamentoMudou: false, andamentosVazios: false, forcar: false };
+  const agora = Date.UTC(2026, 11, 16); // 16/12/2026
+
+  it("sem mudança e sincronizado há menos de 7 dias → não busca", () => {
+    expect(deveBuscarHistorico({ ...base, sincronizadoEm: agora - 6 * 86400e3, agora })).toBe(false);
+  });
+
+  it("sincronização com MAIS de 7 dias → busca (eventos não contados pelo campo do SEI)", () => {
+    expect(deveBuscarHistorico({ ...base, sincronizadoEm: agora - 8 * 86400e3, agora })).toBe(true);
+    // fronteira: exatamente 7 dias ainda não busca
+    expect(deveBuscarHistorico({ ...base, sincronizadoEm: agora - 7 * 86400e3, agora })).toBe(false);
+  });
+
+  it("mudança detectada, histórico vazio ou sync forçado → busca mesmo fresco", () => {
+    const fresco = { sincronizadoEm: agora, agora };
+    expect(deveBuscarHistorico({ ...base, andamentoMudou: true, ...fresco })).toBe(true);
+    expect(deveBuscarHistorico({ ...base, andamentosVazios: true, ...fresco })).toBe(true);
+    expect(deveBuscarHistorico({ ...base, forcar: true, ...fresco })).toBe(true);
+  });
+
+  it("sem data de sincronização válida → busca (nada confiável para pular)", () => {
+    expect(deveBuscarHistorico({ ...base, sincronizadoEm: null, agora })).toBe(true);
+    expect(deveBuscarHistorico({ ...base, sincronizadoEm: "data-invalida", agora })).toBe(true);
+  });
+});
 
 const base = {
   andamentoMudou: false,

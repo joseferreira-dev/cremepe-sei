@@ -209,6 +209,29 @@ export function aplicarFiltrosAndamentosDocumentos(
 }
 
 /**
+ * Decide se o histórico de andamentos deve ser rebuscado nesta sincronização.
+ *
+ * Além das mudanças detectadas pelo campo `UltimoAndamento` (que o SEI
+ * alimenta só com certos tipos de evento — ex.: assinaturas e blocos não
+ * contam), refaz o histórico quando a última sincronização tem mais de 7 dias
+ * (limite de defasagem para eventos que o campo não conta) ou quando o sync é
+ * individual/forçado (clique do usuário espera dado fresco).
+ */
+export function deveBuscarHistorico(p: {
+  andamentoMudou: boolean;
+  andamentosVazios: boolean;
+  forcar: boolean;
+  sincronizadoEm: Date | string | number | null | undefined;
+  agora?: number;
+}): boolean {
+  if (p.andamentoMudou || p.andamentosVazios || p.forcar) return true;
+  const t = new Date(p.sincronizadoEm ?? 0).getTime();
+  const agora = p.agora ?? Date.now();
+  if (!Number.isFinite(t)) return true;
+  return agora - t > 7 * 24 * 60 * 60 * 1000;
+}
+
+/**
  * Decide se a sincronização pode pular a atualização ("Sem alterações").
  *
  * A reabertura por herança reversa (processo aberto anexa este número) é
@@ -232,11 +255,11 @@ export function syncSemAlteracoes(p: {
 /** Sincronizações do mesmo processo são serializadas (sem execução concorrente). */
 const executarSyncSerializado = criarSerializador();
 
-export function syncProcesso(procId: string): Promise<SyncResult> {
-  return executarSyncSerializado(procId, () => executaSyncProcesso(procId));
+export function syncProcesso(procId: string, opcoes?: { forcarHistorico?: boolean }): Promise<SyncResult> {
+  return executarSyncSerializado(procId, () => executaSyncProcesso(procId, opcoes));
 }
 
-async function executaSyncProcesso(procId: string): Promise<SyncResult> {
+async function executaSyncProcesso(procId: string, opcoes?: { forcarHistorico?: boolean }): Promise<SyncResult> {
   const proc = await prisma.process.findUnique({ where: { id: procId } });
   if (!proc) return { status: "error", mensagem: "Processo não encontrado." };
 
@@ -280,7 +303,12 @@ async function executaSyncProcesso(procId: string): Promise<SyncResult> {
   let andamentosSync: any[] = [];
   let unidadesComDados: string[] = [];
 
-  if (andamentoMudou || andamentosVazios) {
+  if (deveBuscarHistorico({
+    andamentoMudou,
+    andamentosVazios,
+    forcar: !!opcoes?.forcarHistorico,
+    sincronizadoEm: proc.sincronizadoEm,
+  })) {
     let todasUnidades: any[] = [];
     try { todasUnidades = await listarUnidades(); } catch { /* ignore */ }
     const unidadesParaBuscar = montarUnidadesParaBusca(proc.unidadeSincronizacao, unidadesAbertas, todasUnidades);
@@ -1269,7 +1297,8 @@ router.post("/:id/sincronizar", async (req: Request, res: Response) => {
       return;
     }
 
-    const result = await syncProcesso(req.params.id);
+    // Sync individual = clique do usuário → busca o histórico sempre (fresco).
+    const result = await syncProcesso(req.params.id, { forcarHistorico: true });
 
     await prisma.syncLog.create({
       data: {

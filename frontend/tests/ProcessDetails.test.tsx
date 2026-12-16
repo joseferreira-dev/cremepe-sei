@@ -211,4 +211,38 @@ describe("ProcessDetails — troca de processo (C1/C2)", () => {
     await screen.findByText("nova anotação");
     expect((createAnnotation as any).mock.calls.length).toBe(1);
   });
+
+  it("lote 5: card de último andamento mostra o TOPO DO HISTÓRICO (campo do SEI defasado)", async () => {
+    const p = processo(NUM_A, "Resumo");
+    p.ultimoAndamento = {
+      descricao: "Conclusão do processo na unidade",
+      dataHora: "11/06/2026 14:16:48",
+      usuario: "William Wilker",
+      unidade: "CREMEPE/PRESI/GABIN",
+    };
+    p.andamentos = [
+      {
+        id: "a2",
+        descricao: "Movimentação mais recente (histórico)",
+        dataHora: "15/06/2026 16:01:07",
+        usuario: "Miguel Arcanjo",
+        unidade: "CREMEPE/PRESIDENTE",
+      },
+      {
+        id: "a1",
+        descricao: "Conclusão do processo na unidade",
+        dataHora: "11/06/2026 14:16:48",
+        usuario: "William Wilker",
+        unidade: "CREMEPE/PRESI/GABIN",
+      },
+    ];
+    (getProcess as any).mockResolvedValue(p);
+
+    renderDetalhe();
+    await presente(NUM_A);
+
+    expect(screen.getByText("Movimentação mais recente (histórico)")).toBeTruthy();
+    // o campo defasado do SEI NÃO aparece no card (o histórico é mais novo)
+    expect(screen.queryByText("Conclusão do processo na unidade")).toBeNull();
+  });
 });

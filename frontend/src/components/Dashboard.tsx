@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import type { Process } from '../types';
 import { listProcesses, listStalledProcesses } from '../api';
 import { criarGuardaResposta } from '../utils/staleGuard';
+import { ultimoAndamentoVisivel } from '../utils/process';
 import {
   BarChart,
   Bar,
@@ -160,7 +161,7 @@ export default function Dashboard() {
         allKeys.add(ka);
       }
       if (p.status === 'finalizado') {
-        const kf = dayKey(p.ultimoAndamento?.dataHora || '');
+        const kf = dayKey(ultimoAndamentoVisivel(p)?.dataHora || '');
         if (kf) {
           finais.set(kf, (finais.get(kf) || 0) + 1);
           allKeys.add(kf);

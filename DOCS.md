@@ -262,7 +262,7 @@ Itens resolvidos: ~~máscara em `/parados`~~, ~~distorção de gráficos por mas
 ```mermaid
 flowchart TD
     A["process.findUnique"] --> B["consultarProcedimento\n(numero, unidadeAtualId)"]
-    B --> C{"Último andamento ou vínculos mudaram (descrição/dataHora)\nou lista de andamentos vazia?"}
+    B --> C{"Último andamento ou vínculos mudaram (descrição/dataHora), última sync > 7 dias\nou lista de andamentos vazia?"}
     C -->|"sim"| D["listarUnidades (cache 5min)"]
     D --> E["montarUnidadesParaBusca\n(unidadeSincronizacao → abertas → todas)"]
     E --> F["listarAndamentos por unidade"]
@@ -279,6 +279,7 @@ flowchart TD
 - `unidadeSincronizacao` guarda as unidades que **efetivamente retornaram andamentos** — são a primeira opção da cascata na próxima sincronização.
 - **Serialização**: sincronizações do mesmo processo rodam em fila (chamadas simultâneas compartilham a mesma execução — sem lost update) e `sincronizar-lote` **deduplica** os ids recebidos.
 - **Andamentos parciais nunca truncam**: se algum lote SOAP falhar (timeout de 12s), a busca é marcada incompleta e o histórico armazenado é **mantido** (o refetch acontece na próxima sincronização).
+- **Atualização periódica do histórico**: o campo `UltimoAndamento` do SEI **não conta certos tipos de evento** (ex.: "Assinado Documento", "Bloco ... disponibilizado") — além das mudanças detectadas, o histórico é rebuscado quando a última sincronização tem **mais de 7 dias** e em **toda sincronização individual** (forçada pelo clique do usuário). Exibição: o card "Último andamento" (e o PDF) mostram o **topo do histórico**, não o campo do SEI (podem divergir — o histórico é a fonte visível da movimentação mais recente).
 
 ### 6.2 `POST /api/processos/:id/sincronizar` (individual)
 

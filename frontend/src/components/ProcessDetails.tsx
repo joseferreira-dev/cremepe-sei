@@ -4,6 +4,7 @@ import type { User, Process, ProcessStatus, Annotation } from '../types';
 import { getProcess, listAnnotations, createAnnotation, updateAnnotation, deleteAnnotation, syncProcess, generateSummary, saveSummary, getResumoFonte, deleteProcess, findProcessByNumero, createProcess, listProcessosPai, registrarExportacao, type ProcessoPai } from '../api';
 import { formatDataPtBR } from '../utils/date';
 import { cleanSeiText } from '../utils/text';
+import { ultimoAndamentoVisivel } from '../utils/process';
 import { criarGuardaResposta } from '../utils/staleGuard';
 import { useDialog } from './ui/Dialog';
 import { jsPDF } from 'jspdf';
@@ -526,7 +527,7 @@ export default function ProcessDetails({ user }: Props) {
 
       // ---- Último andamento ----
       sectionTitle('Último Andamento');
-      const ultimo = process.ultimoAndamento;
+      const ultimo = ultimoAndamentoVisivel(process);
       kvTable([
         ['Data / Hora', ultimo?.dataHora ? formatDataPtBR(ultimo.dataHora, true) : dash],
         ['Usuário', cleanSeiText(ultimo?.usuario) || dash],
@@ -804,20 +805,25 @@ export default function ProcessDetails({ user }: Props) {
                 </button>
               </div>
               <p className="text-xs text-gray-400 mb-3">Movimentação mais recente registrada no SEI</p>
-              {process.ultimoAndamento.descricao ? (
-                <>
-                  <p className="text-sm text-gray-800 leading-relaxed">{cleanSeiText(process.ultimoAndamento.descricao)}</p>
-                  {(process.ultimoAndamento.dataHora || process.ultimoAndamento.usuario || process.ultimoAndamento.unidade) && (
-                    <p className="text-xs text-gray-500 mt-2">
-                      {process.ultimoAndamento.dataHora && formatDataPtBR(process.ultimoAndamento.dataHora, true)}
-                      {process.ultimoAndamento.usuario && ` · ${process.ultimoAndamento.usuario}`}
-                      {process.ultimoAndamento.unidade && ` · ${process.ultimoAndamento.unidade}`}
-                    </p>
-                  )}
-                </>
-              ) : (
-                <p className="text-sm text-gray-400">Sem andamentos registrados.</p>
-              )}
+              {(() => {
+                // Topo do histórico (o campo do SEI exclui tipos de evento e
+                // pode vir mais antigo que o próprio histórico — ver utils/process)
+                const mov = ultimoAndamentoVisivel(process);
+                return mov.descricao ? (
+                  <>
+                    <p className="text-sm text-gray-800 leading-relaxed">{cleanSeiText(mov.descricao)}</p>
+                    {(mov.dataHora || mov.usuario || mov.unidade) && (
+                      <p className="text-xs text-gray-500 mt-2">
+                        {mov.dataHora && formatDataPtBR(mov.dataHora, true)}
+                        {mov.usuario && ` · ${mov.usuario}`}
+                        {mov.unidade && ` · ${mov.unidade}`}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-sm text-gray-400">Sem andamentos registrados.</p>
+                );
+              })()}
             </div>
 
             <div className="bg-white rounded-xl border border-gray-100 p-6">
