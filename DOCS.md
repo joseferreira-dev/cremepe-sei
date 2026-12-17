@@ -279,6 +279,7 @@ flowchart TD
 - `unidadeSincronizacao` guarda as unidades que **efetivamente retornaram andamentos** — são a primeira opção da cascata na próxima sincronização.
 - **Serialização**: sincronizações do mesmo processo rodam em fila (chamadas simultâneas compartilham a mesma execução — sem lost update) e `sincronizar-lote` **deduplica** os ids recebidos.
 - **Andamentos parciais nunca truncam**: se algum lote SOAP falhar (timeout de 12s), a busca é marcada incompleta e o histórico armazenado é **mantido** (o refetch acontece na próxima sincronização).
+- **`unidades` de finalizados = histórico**: ao gravar, processo `finalizado` armazena as unidades do **histórico de andamentos** (+ eventuais abertas residuais do SEI em caso de herança — filho com pai finalizado ainda aberto em alguma unidade), para a coluna UNIDADES da listagem mostrar o percurso completo; processo em aberto mantém as abertas do SEI. Dados antigos: `npm run backfill:unidades-finalizados`.
 - **Atualização periódica do histórico**: o campo `UltimoAndamento` do SEI **não conta certos tipos de evento** (ex.: "Assinado Documento", "Bloco ... disponibilizado") — além das mudanças detectadas, o histórico é rebuscado quando a última sincronização tem **mais de 7 dias** e em **toda sincronização individual** (forçada pelo clique do usuário). Exibição: o card "Último andamento" (e o PDF) mostram o **topo do histórico**, não o campo do SEI (podem divergir — o histórico é a fonte visível da movimentação mais recente).
 
 ### 6.2 `POST /api/processos/:id/sincronizar` (individual)

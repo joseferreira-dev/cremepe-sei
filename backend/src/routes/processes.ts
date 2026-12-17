@@ -162,6 +162,28 @@ async function permissaoDeAcesso(userId: string, process: ProcessoAcesso) {
  * Aceita tanto o formato bruto do SEI (`{ Unidade: { IdUnidade, Sigla, Descricao } }`)
  * quanto o formato armazenado em `processes.andamentos` (`{ unidade: sigla }`).
  */
+/**
+ * Unidades persistidas no processo:
+ * - `finalizado` → o HISTÓRICO (unidades pelas quais passou) — junto com
+ *   eventuais abertas residuais do SEI (caso de herança: pai finalizado com o
+ *   filho ainda aberto em alguma unidade, ex.: 26.17.000011800-0);
+ * - em aberto → as abertas no SEI (o histórico fica por conta da exibição no
+ *   detalhe, que mescla `unidades` + andamentos).
+ */
+export function unidadesGravadas(
+  novoStatus: string,
+  abertas: { id: string; sigla: string; descricao: string }[],
+  historico: { id: string; sigla: string; descricao: string }[],
+): { id: string; sigla: string; descricao: string }[] {
+  if (novoStatus === "finalizado") {
+    if (historico.length === 0) return abertas;
+    const siglas = new Set(historico.map((u) => u.sigla));
+    return [...historico, ...abertas.filter((a) => !siglas.has(a.sigla))];
+  }
+  if (abertas.length > 0) return abertas;
+  return historico;
+}
+
 export function unidadesDeHistorico(andamentos: any[]): { id: string; sigla: string; descricao: string }[] {
   const mapa = new Map<string, { id: string; sigla: string; descricao: string }>();
   for (const a of andamentos) {
@@ -418,19 +440,24 @@ async function executaSyncProcesso(procId: string, opcoes?: { forcarHistorico?: 
     resumoIa: proc.resumoIa,
   };
 
+  const novoStatus = (concluido || paiFinalizado)
+    ? "finalizado"
+    : (unidadesReais.length > 0 || paiAberto)
+      ? "em_andamento"
+      : proc.statusSistema === "finalizado" ? "finalizado" : "em_andamento";
+  const unidadesParaGravar = JSON.stringify(
+    unidadesGravadas(novoStatus, unidadesReais, unidadesDeHistorico(andamentosFinais)),
+  );
+
   await prisma.process.update({
     where: { id: proc.id },
     data: {
       ...dadosPesquisaveis,
       nivelAcesso: seiData.NivelAcesso || proc.nivelAcesso,
       linkSei: seiData.LinkAcesso || proc.linkSei,
-      statusSistema: (concluido || paiFinalizado)
-        ? "finalizado"
-        : (unidadesReais.length > 0 || paiAberto)
-          ? "em_andamento"
-          : proc.statusSistema === "finalizado" ? "finalizado" : "em_andamento",
+      statusSistema: novoStatus,
       unidadeAtual: seiData.UnidadeAtual ? JSON.stringify({ id: seiData.UnidadeAtual.IdUnidade, sigla: seiData.UnidadeAtual.Sigla, descricao: seiData.UnidadeAtual.Descricao }) : proc.unidadeAtual,
-      unidades: JSON.stringify(unidadesReais.length > 0 ? unidadesReais : unidadesDeHistorico(andamentosFinais)),
+      unidades: unidadesParaGravar,
       andamentos: andamentosSync.length > 0
         ? JSON.stringify(andamentosSync.map((a) => ({ id: a.IdAndamento, descricao: a.Descricao, dataHora: a.DataHora, usuario: a.Usuario?.Nome || "", unidade: a.Unidade?.Sigla || "" })))
         : proc.andamentos,
