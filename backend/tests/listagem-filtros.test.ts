@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { aplicarFiltrosAndamentosDocumentos } from "../src/routes/processes.js";
+import { aplicarFiltrosAndamentosDocumentos, dentroDoPeriodo } from "../src/routes/processes.js";
+
+describe("dentroDoPeriodo (filtro de data da listagem)", () => {
+  it("compara DD/MM/AAAA (dataAutuacao) com ISO (input date)", () => {
+    expect(dentroDoPeriodo("28/02/2026", "", "2026-02-28")).toBe(true);
+    expect(dentroDoPeriodo("01/03/2026", "", "2026-02-28")).toBe(false);
+    expect(dentroDoPeriodo("31/12/2025", "2026-01-01", "")).toBe(false);
+    expect(dentroDoPeriodo("15/06/2026", "2026-01-01", "2026-12-31")).toBe(true);
+  });
+
+  it("sem período informado → qualquer data válida serve", () => {
+    expect(dentroDoPeriodo("01/01/2020", "", "")).toBe(true);
+  });
+
+  it("sem dataAutuacao ou formato inesperado → fora do período", () => {
+    expect(dentroDoPeriodo(null, "", "2026-02-28")).toBe(false);
+    expect(dentroDoPeriodo("", "", "2026-02-28")).toBe(false);
+    expect(dentroDoPeriodo("data-invalida", "", "2026-02-28")).toBe(false);
+  });
+});
 
 describe("aplicarFiltrosAndamentosDocumentos (M4: filtros combinados)", () => {
   const semDocumento = { not: { contains: "Documento" } };

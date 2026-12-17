@@ -448,7 +448,7 @@ O detalhe do processo traz limite inicial de anotações visíveis com "Mostrar 
 | `documentos=0`        | Só processos cujos andamentos não citam "Documento"                                         |
 | `tipo`                | Igualdade exata; aceita **lista** separada por vírgula (`A,B` = OR aplicado no servidor) |
 | `nivelAcesso`         | Igualdade exata                                                                             |
-| `dateFrom`, `dateTo`  | Filtro sobre `dataAutuacao` (formato `DD/MM/AAAA` convertido para comparar com `YYYY-MM-DD`) |
+| `dateFrom`, `dateTo`  | Filtro sobre `dataAutuacao` (formato `DD/MM/AAAA` convertido para comparar com `YYYY-MM-DD`) — a paginação desse filtro é feita em JS (um `id in` com milhares de ids quebra o `take` no Prisma 6.19.3) |
 | `sort`, `dir`         | `numeroSei`, `especificacao`, `dataAutuacao`, `createdAt`                                   |
 | `distinct=tipo`       | Resposta enxuta `{ tipos: [...] }` — tipos distintos do conjunto já filtrado (opções do filtro) |
 

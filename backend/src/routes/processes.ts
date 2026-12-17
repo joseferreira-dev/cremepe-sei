@@ -232,6 +232,22 @@ export function deveBuscarHistorico(p: {
 }
 
 /**
+ * Filtro de período sobre `dataAutuacao` ("DD/MM/YYYY") comparado a datas ISO
+ * (`YYYY-MM-DD`, formato do `<input type="date">`).
+ */
+export function dentroDoPeriodo(
+  dataAutuacao: string | null | undefined,
+  dateFrom: string,
+  dateTo: string,
+): boolean {
+  if (!dataAutuacao) return false;
+  const d = dataAutuacao.replace(/(\d{2})\/(\d{2})\/(\d{4})/, "$3-$2-$1");
+  if (dateFrom && d < dateFrom) return false;
+  if (dateTo && d > dateTo) return false;
+  return true;
+}
+
+/**
  * Decide se a sincronização pode pular a atualização ("Sem alterações").
  *
  * A reabertura por herança reversa (processo aberto anexa este número) é
@@ -453,6 +469,12 @@ router.get("/", async (req: Request, res: Response) => {
     const limitNum = Math.min(500, Math.max(1, parseInt(limit, 10) || 10));
     const skip = (pageNum - 1) * limitNum;
 
+    // Filtros que o SQL não faz (período por dataAutuacao, resumo desatualizado)
+    // viram predicados de ID aplicados na paginação JS. NUNCA como `id in` com
+    // milhares de valores: no Prisma 6.19.3 isso quebra o take (devolve mais
+    // linhas que o limite — ex.: take 10 → 30 — ver tests/listagem-integracao.test.ts).
+    const predicados: ((id: string) => boolean)[] = [];
+
     const user = await prisma.user.findUnique({ where: { id: req.user!.userId } });
     const userRole = user?.role || "assistente";
 
@@ -542,7 +564,8 @@ router.get("/", async (req: Request, res: Response) => {
                 WHERE length(json_extract(j.value, '$.dataHora')) = 19
               ), -1) ELSE -1 END
       `;
-      where.AND = [...(where.AND || []), { id: { in: desatualizados.map((r) => r.id) } }];
+      const conjuntoDesatualizados = new Set(desatualizados.map((r) => r.id));
+      predicados.push((id) => conjuntoDesatualizados.has(id));
     }
 
     const andamentos = req.query.andamentos as string | undefined;
@@ -562,18 +585,18 @@ router.get("/", async (req: Request, res: Response) => {
     }
 
     if (dateFrom || dateTo) {
-      const processes_all = await prisma.process.findMany({
+      // Período vira predicado (paginação JS) — `id in` com milhares de ids
+      // quebra o take no Prisma (devolve mais linhas que o limite).
+      const candidatos = await prisma.process.findMany({
         where: { ...where },
         select: { id: true, dataAutuacao: true },
       });
-      const ids = processes_all.filter((p) => {
-        if (!p.dataAutuacao) return false;
-        const d = p.dataAutuacao.replace(/(\d{2})\/(\d{2})\/(\d{4})/, '$3-$2-$1');
-        if (dateFrom && d < dateFrom) return false;
-        if (dateTo && d > dateTo) return false;
-        return true;
-      }).map((p) => p.id);
-      where.id = ids.length > 0 ? { in: ids } : "__NO_MATCH__";
+      const dentro = new Set(
+        candidatos
+          .filter((p) => dentroDoPeriodo(p.dataAutuacao, dateFrom, dateTo))
+          .map((p) => p.id)
+      );
+      predicados.push((id) => dentro.has(id));
     }
 
     if (userRole !== "admin") {
@@ -597,6 +620,16 @@ router.get("/", async (req: Request, res: Response) => {
     // Opções de filtro: tipos distintos do conjunto já filtrado (ACL + filtros).
     // Resposta enxuta — não pagina nem monta os processos.
     if (distinct === "tipo") {
+      if (predicados.length > 0) {
+        // Período/desatualizado em JS (ver `dentroDoPeriodo` — `id in` grande quebra o Prisma)
+        const linhas = await prisma.process.findMany({ where, select: { id: true, tipo: true } });
+        const tipos = linhas
+          .filter((l) => predicados.every((f) => f(l.id)))
+          .map((l) => l.tipo)
+          .filter((t): t is string => !!t);
+        res.json({ tipos: [...new Set(tipos)].sort() });
+        return;
+      }
       const grupos = await prisma.process.groupBy({ by: ["tipo"], where, orderBy: { tipo: "asc" } });
       res.json({ tipos: grupos.map((g) => g.tipo).filter((t): t is string => !!t) });
       return;
@@ -622,23 +655,28 @@ router.get("/", async (req: Request, res: Response) => {
       return v;
     };
 
-    /** Pagina `whereFinal` respeitando `orderBy` (com correção JS para dataAutuacao). */
+    /** Pagina `whereFinal` respeitando `orderBy` (JS para período/stale/dataAutuacao). */
     const paginaPorWhere = async (whereFinal: any): Promise<{ linhas: any[]; total: number }> => {
-      if (sortField === "dataAutuacao") {
-        const candidatos = await prisma.process.findMany({
+      if (predicados.length > 0 || sortField === "dataAutuacao") {
+        // Paginação em JS: os predicados (período/desatualizado) e a ordenação
+        // de `dataAutuacao` (texto DD/MM/YYYY) não existem no SQL — e um
+        // `id in` grande quebra o `take` no Prisma 6.19.3.
+        const candidatos: any[] = await prisma.process.findMany({
           where: whereFinal,
-          select: { id: true, dataAutuacao: true },
+          select: { id: true, [sortField]: true },
         });
         const sentido = dir === "asc" ? 1 : -1;
-        candidatos.sort((a, b) => {
-          const ka = chaveOrdenacao(a.dataAutuacao);
-          const kb = chaveOrdenacao(b.dataAutuacao);
-          if (ka == null && kb == null) return 0;
-          if (ka == null) return 1; // sem data sempre no fim
-          if (kb == null) return -1;
-          return ka < kb ? -sentido : ka > kb ? sentido : 0;
-        });
-        const paginaIds = candidatos.slice(skip, skip + limitNum).map((c) => c.id);
+        const filtrados = candidatos
+          .filter((c) => predicados.every((f) => f(c.id)))
+          .sort((a, b) => {
+            const ka = chaveOrdenacao(a[sortField]);
+            const kb = chaveOrdenacao(b[sortField]);
+            if (ka == null && kb == null) return 0;
+            if (ka == null) return 1; // sem chave sempre no fim
+            if (kb == null) return -1;
+            return ka < kb ? -sentido : ka > kb ? sentido : 0;
+          });
+        const paginaIds = filtrados.slice(skip, skip + limitNum).map((c) => c.id);
         const linhas = await prisma.process.findMany({
           where: { id: { in: paginaIds } },
           include: { tags: { include: { tag: true } } },
@@ -646,7 +684,7 @@ router.get("/", async (req: Request, res: Response) => {
         const porId = new Map(linhas.map((l) => [l.id, l]));
         return {
           linhas: paginaIds.map((id) => porId.get(id)).filter(Boolean),
-          total: candidatos.length,
+          total: filtrados.length,
         };
       }
       const [linhas, total] = await Promise.all([
@@ -690,6 +728,7 @@ router.get("/", async (req: Request, res: Response) => {
           select: { id: true, buscaNormalizada: true, [sortField]: true },
         });
         const pontuados = candidatos
+          .filter((c) => predicados.every((f) => f(c.id)))
           .map((c) => ({
             id: c.id,
             score: tokens.filter((t) => (c.buscaNormalizada || "").includes(t)).length,
