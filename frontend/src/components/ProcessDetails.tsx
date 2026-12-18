@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { User, Process, ProcessStatus, Annotation } from '../types';
-import { getProcess, listAnnotations, createAnnotation, updateAnnotation, deleteAnnotation, syncProcess, generateSummary, saveSummary, getResumoFonte, deleteProcess, findProcessByNumero, createProcess, listProcessosPai, registrarExportacao, type ProcessoPai } from '../api';
+import { getProcess, listAnnotations, createAnnotation, updateAnnotation, deleteAnnotation, syncProcess, generateSummary, saveSummary, getResumoFonte, deleteProcess, findProcessByNumero, createProcess, listProcessosPai, registrarExportacao, listUnidades, type SeiUnidade, type ProcessoPai } from '../api';
 import { formatDataPtBR } from '../utils/date';
 import { cleanSeiText } from '../utils/text';
 import { ultimoAndamentoVisivel } from '../utils/process';
@@ -106,6 +106,8 @@ export default function ProcessDetails({ user }: Props) {
   const [savingEditResumo, setSavingEditResumo] = useState(false);
   const [syncLoading, setSyncLoading] = useState(false);
   const [processosPai, setProcessosPai] = useState<ProcessoPai[]>([]);
+  /** Catálogo do SEI (sigla → descrição) para nomear unidades fechadas. */
+  const [catalogoUnidades, setCatalogoUnidades] = useState<SeiUnidade[]>([]);
   /** Número do processo relacionado que está sendo importado (clique → cadastro no SEI). */
   const [importingNumero, setImportingNumero] = useState<string | null>(null);
   const [showAllAnotacoes, setShowAllAnotacoes] = useState(false);
@@ -164,6 +166,12 @@ export default function ProcessDetails({ user }: Props) {
       .then((ps) => { if (vigente()) setProcessosPai(ps); })
       .catch(() => {});
   }, [processId, guarda]);
+
+  // Catálogo de unidades do SEI: os andamentos guardam só a sigla da unidade —
+  // sem isto, as unidades fechadas apareciam sem o nome (só a sigla).
+  useEffect(() => {
+    listUnidades().then(setCatalogoUnidades).catch(() => {});
+  }, []);
 
   if (notFound || !process) {
     return (
@@ -385,11 +393,14 @@ export default function ProcessDetails({ user }: Props) {
   // históricas (por onde passou e não está mais aberto) em cinza; finalizadas, tudo cinza.
   const unidadesUnificadas: UnidadeLista[] = [];
   const unidadesJaListadas = new Set<string>();
+  const descPorSigla = new Map(catalogoUnidades.map((u) => [u.sigla, u.descricao]));
   const addUnidade = (sigla: string | undefined, descricao: string | undefined, aberta: boolean) => {
     const s = (sigla || '').trim();
     if (!s || unidadesJaListadas.has(s)) return;
     unidadesJaListadas.add(s);
-    unidadesUnificadas.push({ sigla: s, descricao: (descricao || '').trim(), aberta });
+    // Fallback: descrição do andamento/unidade gravada ou catálogo do SEI.
+    const descricaoFinal = (descricao || '').trim() || descPorSigla.get(s) || '';
+    unidadesUnificadas.push({ sigla: s, descricao: descricaoFinal, aberta });
   };
   if (process.status === 'em_andamento') {
     for (const u of process.unidades) addUnidade(u?.sigla, u?.descricao, true);

@@ -19,11 +19,12 @@ vi.mock("../src/api", () => ({
   createProcess: vi.fn(),
   listProcessosPai: vi.fn(),
   registrarExportacao: vi.fn(),
+  listUnidades: vi.fn(),
 }));
 
 import ProcessDetails from "../src/components/ProcessDetails";
 import { DialogProvider } from "../src/components/ui/Dialog";
-import { getProcess, listAnnotations, listProcessosPai, generateSummary, createAnnotation } from "../src/api";
+import { getProcess, listAnnotations, listProcessosPai, generateSummary, createAnnotation, listUnidades } from "../src/api";
 import type { Process, User } from "../src/types";
 
 const user = {
@@ -105,6 +106,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   (listAnnotations as any).mockResolvedValue([]);
   (listProcessosPai as any).mockResolvedValue([]);
+  (listUnidades as any).mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -244,5 +246,39 @@ describe("ProcessDetails — troca de processo (C1/C2)", () => {
     expect(screen.getByText("Movimentação mais recente (histórico)")).toBeTruthy();
     // o campo defasado do SEI NÃO aparece no card (o histórico é mais novo)
     expect(screen.queryByText("Conclusão do processo na unidade")).toBeNull();
+  });
+
+  it("unidades fechadas ganham o NOME pelo catálogo do SEI (andamentos guardam só a sigla)", async () => {
+    const p = processo(NUM_A, "Resumo");
+    p.status = "em_andamento";
+    p.unidades = [{ id: "110002090", sigla: "CREMEPE/PRESI/ASJUR", descricao: "ASSESSORIA JURÍDICA DO CREMEPE" }];
+    p.andamentos = [
+      {
+        id: "a2",
+        descricao: "Processo recebido na unidade",
+        dataHora: "28/10/2026 11:11:15",
+        usuario: "Davi",
+        unidade: "CREMEPE/PRESI/ASJUR",
+      },
+      {
+        id: "a1",
+        descricao: "Registro de documento externo",
+        dataHora: "27/10/2026 09:00:00",
+        usuario: "Protocolo",
+        unidade: "CREMEPE/SECRET. G./PROTOCOLO", // fechada: andamento só tem a sigla
+      },
+    ];
+    (getProcess as any).mockResolvedValue(p);
+    (listUnidades as any).mockResolvedValue([
+      { id: "3", sigla: "CREMEPE/SECRET. G./PROTOCOLO", descricao: "SETOR DE PROTOCOLO E ARQUIVO DO CREMEPE" },
+      { id: "1", sigla: "CREMEPE/PRESI/ASJUR", descricao: "ASSESSORIA JURÍDICA DO CREMEPE" },
+    ]);
+
+    renderDetalhe();
+    await presente(NUM_A);
+
+    // unidade fechada (só-sigla no andamento) agora mostra o nome via catálogo
+    await screen.findByText("SETOR DE PROTOCOLO E ARQUIVO DO CREMEPE");
+    expect(screen.getByText("ASSESSORIA JURÍDICA DO CREMEPE")).toBeTruthy();
   });
 });
