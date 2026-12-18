@@ -919,7 +919,13 @@ export function isProcessoConcluido(
   procedimentosAnexados: { id: string; numero: string; tipo: string }[],
   parentStatus?: Map<string, string>
 ): boolean {
-  // Critério 1: herança — se TODOS os pais são finalizados, o filho também é
+  // Critério 1: se ainda tem unidades abertas, NÃO está concluído — a herança
+  // não fecha processo em andamento (ex.: 26.17.000011943-0 aberto na ASJUR
+  // com o pai finalizado permanecia `finalizado` por este motivo).
+  if (unidades.length > 0) return false;
+
+  // Critério 2: herança — se TODOS os pais são finalizados, o filho também é
+  // (só decide processos sem unidades abertas)
   const anexadosNumeros = new Set(procedimentosAnexados.map((p) => p.numero));
   const pais = procedimentosRelacionados.filter((p) => !anexadosNumeros.has(p.numero));
 
@@ -930,9 +936,6 @@ export function isProcessoConcluido(
     });
     if (todosPaisConcluidos) return true;
   }
-
-  // Critério 2: se ainda tem unidades, não está concluído
-  if (unidades.length > 0) return false;
 
   // Critério 3: último andamento menciona conclusão
   const desc = (ultimoAndamento?.descricao || "").toLowerCase();

@@ -69,13 +69,28 @@ describe("isProcessoConcluido", () => {
     expect(isProcessoConcluido([], { descricao: "Processo recebido na unidade" }, [], [], new Map())).toBe(false);
   });
 
-  it("herança: TODOS os pais finalizados → concluído, mesmo com unidades abertas", () => {
+  it("herança: TODOS os pais finalizados e SEM unidades abertas → concluído", () => {
     const relacionados = [{ numero: "26.17.000000001-1" }];
     const anexados: { numero: string }[] = [];
     const pais = new Map([["26.17.000000001-1", "finalizado"]]);
     expect(
-      isProcessoConcluido([u("1", "CREMEPE/A")], { descricao: "Processo recebido na unidade" }, relacionados, anexados, pais),
+      isProcessoConcluido([], { descricao: "Processo recebido na unidade" }, relacionados, anexados, pais),
     ).toBe(true);
+  });
+
+  it("REGRESSÃO: herança NÃO fecha processo com unidades abertas (26.17.000011943-0 aberto na ASJUR com pai finalizado)", () => {
+    const relacionados = [{ numero: "26.17.000000001-1" }];
+    const anexados: { numero: string }[] = [];
+    const pais = new Map([["26.17.000000001-1", "finalizado"]]);
+    expect(
+      isProcessoConcluido(
+        [u("1", "CREMEPE/PRESI/ASJUR")],
+        { descricao: "Processo recebido na unidade" },
+        relacionados,
+        anexados,
+        pais,
+      ),
+    ).toBe(false);
   });
 
   it("herança parcial (pai em andamento) → cai nos critérios normais", () => {

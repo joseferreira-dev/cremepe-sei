@@ -345,7 +345,7 @@ Prioridade (sem duplicatas):
 
 Um processo é **finalizado** quando:
 
-1. **Herança**: tem processos pai (relacionados que **não** são seus anexados) e **todos** estão `finalizado` no banco (critério usado com `parentStatusMap`); **ou**
+1. **Herança**: tem processos pai (relacionados que **não** são seus anexados), **todos** estão `finalizado` no banco (critério usado com `parentStatusMap`) e o processo **não tem unidades abertas** no SEI (a herança não fecha processo em andamento — ex.: `26.17.000011943-0` aberto na ASJUR com pai finalizado); **ou**
 2. Não tem unidades abertas **e** o último andamento menciona **"conclusão do processo na unidade"**.
 
 Ou seja: apenas "não ter unidades abertas" **não basta** — precisa do indício textual de conclusão (a não ser pela herança).
