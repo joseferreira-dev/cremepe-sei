@@ -47,6 +47,8 @@ export interface SeiProcesso {
   ProcedimentosAnexados: ProcedimentoResumido[];
   // Extensão CFM: não documentada no v3.1 mas presente em respostas reais
   UnidadeAtual: { IdUnidade: string; Sigla: string; Descricao: string } | null;
+  /** Unidade que respondeu este consult — atalho para a próxima sincronização. */
+  UnidadeConsulta?: { IdUnidade: string; Sigla: string; Descricao: string } | null;
 }
 
 export interface Unidade {
@@ -198,8 +200,28 @@ let unidadesCacheAt = 0;
 const UNIDADES_TTL = 5 * 60 * 1000;
 
 /**
+ * Unidades por onde a maioria dos processos passa, na ordem exigida pelo
+ * CREMEPE (SEATE > GABIN > PROTOCOLO). Depois da unidade que deu certo na
+ * última sincronização, são as primeiras consultadas — para processo sem
+ * unidade conhecida o consult resolve em no máximo 4 chamadas em vez de
+ * varrer as 127 sequencialmente (média de36 ≈ 34 s).
+ */
+export const UNIDADES_PRIORITARIAS: ReadonlyArray<{ sigla: string; id: string }> = [
+  { sigla: "CREMEPE/SECRET. G./SEATE", id: "110002086" },
+  { sigla: "CREMEPE/PRESI/GABIN", id: "110002081" },
+  { sigla: "CREMEPE/SECRET. G./PROTOCOLO", id: "110002092" },
+];
+
+/**
  * Monta a lista de unidades para busca de andamentos/documentos.
- * Prioridade: unidadeSincronizacao > abertas > todas.
+ *
+ * - **Conhecidas** (`todasUnidades` vazio): só o que já sabemos deste
+ *   processo — `unidadeSincronizacao` (deu certo na última) + abertas. É o
+ *   estágio1 da sincronização: 1–3 unidades, uma rodada (~1 s). Não inclui
+ *   as prioritárias (processo com base conhecida não precisa delas).
+ * - **Completo** (`todasUnidades` preenchido): conhecidas → abertas →
+ *   prioritárias (SEATE > GABIN > PROTOCOLO) → demais CREMEPE, deduplicado.
+ *   Usado como fallback quando o estágio1 não confere com o SEI.
  */
 export function montarUnidadesParaBusca(
   unidadeSincronizacao: string | null | undefined,
@@ -233,9 +255,18 @@ export function montarUnidadesParaBusca(
     adicionar({ IdUnidade: u.id, Sigla: u.sigla, Descricao: u.descricao });
   }
 
-  // 3. Todas as unidades CREMEPE
-  for (const u of todasUnidades) {
-    adicionar({ IdUnidade: u.IdUnidade, Sigla: u.Sigla, Descricao: u.Descricao });
+  // 3/4. Só no modo completo: reordena o catálogo com as prioritárias
+  // (SEATE > GABIN > PROTOCOLO) na frente e mantém o resto na ordem original.
+  // O dedup remove qualquer repetição dos passos 1–2; unidade fora do
+  // catálogo não é consultada (o serviço não tem acesso a ela).
+  if (todasUnidades.length > 0) {
+    for (const alvo of UNIDADES_PRIORITARIAS) {
+      const noCatalogo = todasUnidades.find((u) => u.Sigla === alvo.sigla || u.IdUnidade === alvo.id);
+      if (noCatalogo) adicionar(noCatalogo);
+    }
+    for (const u of todasUnidades) {
+      adicionar({ IdUnidade: u.IdUnidade, Sigla: u.Sigla, Descricao: u.Descricao });
+    }
   }
 
   return resultado;
@@ -667,32 +698,63 @@ export async function consultarProcedimento(
     throw new Error("Nenhuma unidade CREMEPE disponível para consulta no SEI.");
   }
 
-  // Se temos unidadeAtual, tenta ela primeiro (maior chance de acerto)
+  // Se temos unidadeAtual, tenta ela primeiro (maior chance de acerto) — é o
+  // atalho da próxima sincronização:1 chamada em vez de36 (média).
   if (unidadeAtualId) {
     try {
       const soapBody = buildSoapEnvelope(numeroProcesso, unidadeAtualId);
       const xml = await fetchSoap(soapBody, "Sei#consultarProcedimento");
-      return parseSoapResponse(xml);
+      const hint = unidades.find((u) => u.IdUnidade === unidadeAtualId);
+      return {
+        ...parseSoapResponse(xml),
+        UnidadeConsulta: hint ?? { IdUnidade: unidadeAtualId, Sigla: "", Descricao: "" },
+      };
     } catch {
       // Não encontrou na unidade atual, continua buscando
     }
   }
 
-  let lastError: Error | null = null;
-
-  for (const unidade of unidades) {
-    // Pula a unidadeAtual pois já tentamos
-    if (unidadeAtualId && unidade.IdUnidade === unidadeAtualId) continue;
-
-    // Envia para cada unidade e interrompe assim que encontrar o processo
-    // (parseSoapResponse lança erro quando o processo não existe na unidade).
+  // Unidades prioritárias (SEATE > GABIN > PROTOCOLO) — sequenciais e na
+  // ordem exigida: processo sem unidade conhecida resolve em ≤3 chamadas.
+  const prioritarias: Unidade[] = [];
+  for (const alvo of UNIDADES_PRIORITARIAS) {
+    const u = unidades.find((c) => c.Sigla === alvo.sigla || c.IdUnidade === alvo.id);
+    if (u && u.IdUnidade !== unidadeAtualId) prioritarias.push(u);
+  }
+  for (const unidade of prioritarias) {
     try {
       const soapBody = buildSoapEnvelope(numeroProcesso, unidade.IdUnidade);
       const xml = await fetchSoap(soapBody, "Sei#consultarProcedimento");
-      return parseSoapResponse(xml);
-    } catch (err: any) {
-      lastError = err;
-      // Continua tentando nas demais unidades.
+      return { ...parseSoapResponse(xml), UnidadeConsulta: unidade };
+    } catch {
+      // Continua nas demais prioritárias
+    }
+  }
+
+  // Demais unidades em lotes paralelos de10 (mesmo padrão do
+  // listarAndamentos): o pior caso cai de ~121 s (127 sequenciais) para
+  // ~17 s. Dentro do lote vence a de menor posição original, preservando a
+  // ordem de preferência.
+  const restantes = unidades.filter(
+    (u) => u.IdUnidade !== unidadeAtualId && !prioritarias.some((p) => p.IdUnidade === u.IdUnidade),
+  );
+  const CONSULTA_CONCORRENCIA = 10;
+  let lastError: Error | null = null;
+  for (let i = 0; i < restantes.length; i += CONSULTA_CONCORRENCIA) {
+    const lote = restantes.slice(i, i + CONSULTA_CONCORRENCIA);
+    const tentativas = await Promise.allSettled(
+      lote.map(async (unidade) => {
+        const soapBody = buildSoapEnvelope(numeroProcesso, unidade.IdUnidade);
+        const xml = await fetchSoap(soapBody, "Sei#consultarProcedimento");
+        return { unidade, dados: parseSoapResponse(xml) };
+      }),
+    );
+    // allSettled preserva a ordem: o primeiro fulfilled é o de menor índice
+    for (const t of tentativas) {
+      if (t.status === "fulfilled") {
+        return { ...t.value.dados, UnidadeConsulta: t.value.unidade };
+      }
+      lastError = t.reason instanceof Error ? t.reason : new Error(String(t.reason));
     }
   }
 

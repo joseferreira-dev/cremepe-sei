@@ -240,11 +240,11 @@ Itens resolvidos: ~~máscara em `/parados`~~, ~~distorção de gráficos por mas
 ### 5.2 Backend `POST /api/processos` (etapas por número)
 
 1. Valida `numeroSei`; `findUnique` → **409** "Processo já cadastrado".
-2. `consultarProcedimento(numero)` no SEI (falha → **422**).
+2. `consultarProcedimento(numero)` no SEI (falha → **422**) — ordem de busca: unidade salva (novo processo: não há) → **SEATE > GABIN > PROTOCOLO** → demais em lotes paralelos (§7).
 3. Extrai **unidades abertas** (`UnidadesProcedimentoAberto`); se não-admin e nenhuma unidade aberta for do usuário → **403**.
-4. Busca **andamentos**: pelas unidades abertas; se o processo não tem unidades abertas (ex.: finalizado), usa a cascata completa (`montarUnidadesParaBusca(null, [], todas CREMEPE)`). Falha ao buscar andamentos **não impede** o cadastro.
+4. Busca **andamentos**: pelas unidades abertas; se o processo não tem unidades abertas (ex.: finalizado), usa a cascata completa (`montarUnidadesParaBusca(null, [], todas CREMEPE)`, com as prioritárias na frente). Falha ao buscar andamentos **não impede** o cadastro.
 5. Calcula conclusão (`isProcessoConcluido`) e **herança reversa** (se algum processo **já finalizado no banco** anexa este número → também finalizado).
-6. `process.create` com todos os campos serializados em JSON (assuntos, interessados, unidades, andamentos, relacionados, anexados, último andamento) + `buscaNormalizada` (§13.1) + `sincronizadoEm`.
+6. `process.create` com todos os campos serializados em JSON (assuntos, interessados, unidades, andamentos, relacionados, anexados, último andamento) + `buscaNormalizada` (§13.1) + `sincronizadoEm` + **`unidadeAtual`** (a unidade que respondeu o consult — atalho do próximo sync, §7).
 7. Registra `SyncLog` (`tipo: "manual"`, mensagem de sucesso).
 8. Responde `201` com o processo.
 
@@ -264,9 +264,12 @@ flowchart TD
     A["process.findUnique"] --> B["consultarProcedimento\n(numero, unidadeAtualId)"]
     B --> C{"Último andamento ou vínculos mudaram (descrição/dataHora), última sync > 7 dias\nou lista de andamentos vazia?"}
     C -->|"sim"| D["listarUnidades (cache 5min)"]
-    D --> E["montarUnidadesParaBusca\n(unidadeSincronizacao → abertas → todas)"]
+    D --> E["montarUnidadesParaBusca — estágio1:\nconhecidas = unidadeSincronizacao ∪ abertas"]
     E --> F["listarAndamentos por unidade"]
-    F --> G["unidadesComDados = unidades que\nretornaram andamentos"]
+    F --> F2{"Base com unidades E topo do SEI\n(UltimoAndamento) confere com o achado?"}
+    F2 -->|"sim"| G["unidadesComDados = unidades que\nretornaram andamentos"]
+    F2 -->|"não (sem base, falha ou topo fora)"| E2["fallback completo: conhecidas →\nprioritárias SEATE>GABIN>PROTOCOLO → demais"]
+    E2 --> G
     C -->|"não"| H["andamentos ficam os do banco"]
     G --> I["parentStatusMap (relacionados no banco)\n+ varredura de anexados finalizados"]
     I --> J["isProcessoConcluido(...)"]
@@ -274,6 +277,9 @@ flowchart TD
     K -->|"sim"| L["Atualiza só sincronizadoEm\n→ 'Sincronizado. Sem alterações.'"]
     K -->|"não"| M["process.update completo:\ntipo, especificação, nível, link, status,\nassuntos, interessados, unidadeAtual, unidades,\nandamentos, unidadeSincronizacao, relacionados,\nanexados, último andamento, buscaNormalizada,\nsincronizadoEm"]
 ```
+
+- **Consulta ao SEI (ordem)**: unidade que deu certo na última sincronização (`unidadeAtual` — **1 chamada**, o atalho) → **SEATE > GABIN > PROTOCOLO** (as3 unidades por onde a maioria dos processos passa) → demais em **lotes paralelos de10**. A unidade que respondeu é gravada em `unidadeAtual` — o campo `UnidadeAtual` do SEI v3.1 não existe na prática (extensão CFM ausente), e sem o atalho todo consult varria as127 unidades em sequência (média de36 ≈ 34 s; medição:47 s/processo com histórico). Com o atalho: **~1,2 s por processo**.
+- **Andamentos em 2 estágios**: estágio1 só nas **conhecidas** (base ∪ abertas — 1–3 unidades, ~1 s em vez de13 s); **fallback completo** (mesma completude de sempre, prioritárias na frente) quando não há base (`unidadeSincronizacao` vazio — custo cheio pago **uma vez**), o estágio1 falha/não confere com o `UltimoAndamento` do SEI ou não há unidades conhecidas. Processos com base conhecida **não acessam** as3 prioritárias no estágio1.
 
 - **`statusSistema` na sincronização**: `finalizado` se concluído ou pai finalizado; senão, se o SEI retorna **unidades abertas** ou algum processo **aberto** anexa este número (pai reverso aberto) → **reabre para `em_andamento`** (mesmo que tenha sido finalizado manualmente); sem unidades abertas e sem pai reverso aberto, mantém o valor atual (`finalizado` permanece — não oscila quando o SEI não devolve unidades).
 - `unidadeSincronizacao` guarda as unidades que **efetivamente retornaram andamentos** — são a primeira opção da cascata na próxima sincronização.
@@ -314,18 +320,30 @@ Serviço em `backend/src/services/sei.ts` — monta envelopes XML e envia `POST`
 
 | Serviço SEI                     | Uso                                                                                                                                                               | Observações                                                                                                                                  |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `consultarProcedimento`         | Dados do processo (tipo, especificação, autuação, nível, assuntos, interessados, unidade atual, unidades abertas, relacionados, anexados, último andamento, link) | Tenta primeiro a `unidadeAtualId` salva; depois **cada unidade CREMEPE** até encontrar; se `SEI_ID_UNIDADE` estiver definido, restringe a ela |
+| `consultarProcedimento`         | Dados do processo (tipo, especificação, autuação, nível, assuntos, interessados, unidade atual, unidades abertas, relacionados, anexados, último andamento, link) | Ordem: **unidade salva** (`unidadeAtual` — atalho de1 chamada) → **SEATE > GABIN > PROTOCOLO** (§7.1) → demais em **lotes paralelos de10** (vence a de menor posição); devolve `UnidadeConsulta` (quem respondeu); se `SEI_ID_UNIDADE` estiver definido, restringe a ela |
 | `listarAndamentos`              | Histórico de movimentações por unidade                                                                                                                            | Para cada unidade, envia tarefas 1..50 (cobertura de tipos de andamento)                                                                     |
 | `listarUnidades`                | Unidades acessíveis ao serviço                                                                                                                                    | **Cache em memória de 5 min**; filtra siglas que começam com `CREMEPE`                                                                       |
 | `listarUsuarios`                | Usuários de uma unidade                                                                                                                                           | Usado para descobrir as unidades de um usuário AD                                                                                            |
 
 ### Cascata de unidades (`montarUnidadesParaBusca`)
 
-Prioridade (sem duplicatas):
+Dois modos (sem duplicatas), decididos pela presença de `todasUnidades`:
 
-1. **`unidadeSincronizacao`** — unidades que retornaram dados na última sincronização (salvas no banco).
-2. **Unidades abertas** — `UnidadesProcedimentoAberto` do SEI.
-3. **Todas CREMEPE** — fallback com `listarUnidades()`.
+1. **Conhecidas** (`todasUnidades` vazio) — estágio1 da sincronização:
+   1. **`unidadeSincronizacao`** — unidades que retornaram andamentos na última sincronização (salvas no banco);
+   2. **Unidades abertas** — `UnidadesProcedimentoAberto` do SEI (frescas do consult).
+   Não inclui as prioritárias: processo com base conhecida não precisa delas.
+2. **Completo** (`todasUnidades` preenchido) — fallback: conhecidas → **prioritárias (§7.1)** → demais CREMEPE do catálogo.
+
+### 7.1 Unidades prioritárias (`UNIDADES_PRIORITARIAS`)
+
+Ordem exigida pelo CREMEPE — são as unidades por onde a maioria dos processos passa:
+
+1. `CREMEPE/SECRET. G./SEATE` (id `110002086`)
+2. `CREMEPE/PRESI/GABIN` (id `110002081`)
+3. `CREMEPE/SECRET. G./PROTOCOLO` (id `110002092`)
+
+Valem para a **ordem do consult** (§7) e para a **frente da cascata completa** (inclusive na inclusão de processos). Só entram se estiverem no catálogo de `listarUnidades()` (o serviço precisa de acesso). Efeito medido: sem unidade salva, 3 de4 processos testados resolveram na SEATE em **1 chamada (~0,5 s)** — antes, a média era36 chamadas sequenciais ≈ 34 s.
 
 ### Descoberta de unidades de um usuário (`buscarUnidadesDoUsuario`)
 

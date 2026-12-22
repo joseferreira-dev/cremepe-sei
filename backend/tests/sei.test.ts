@@ -133,4 +133,46 @@ describe("montarUnidadesParaBusca", () => {
     const r = montarUnidadesParaBusca("id-solto", [], []);
     expect(r.map((x) => x.IdUnidade)).toEqual(["id-solto"]);
   });
+
+  it("modo conhecidas (todasUnidades vazio) NÃO inclui as prioritárias", () => {
+    // Estágio1 da sincronização: processo com base conhecida não acessa
+    // SEATE/GABIN/PROTOCOLO — só o que já sabemos dele.
+    const r = montarUnidadesParaBusca(
+      JSON.stringify([{ id: "1" }]),
+      [{ id: "3", sigla: "CREMEPE/C", descricao: "C" }],
+      [],
+    );
+    expect(r.map((x) => x.IdUnidade)).toEqual(["1", "3"]);
+  });
+
+  it("modo completo: prioritárias SEATE > GABIN > PROTOCOLO na frente do catálogo", () => {
+    const catalogo = [
+      { IdUnidade: "9", Sigla: "CREMEPE/OUTRA", Descricao: "O" },
+      { IdUnidade: "110002092", Sigla: "CREMEPE/SECRET. G./PROTOCOLO", Descricao: "P" },
+      { IdUnidade: "110002086", Sigla: "CREMEPE/SECRET. G./SEATE", Descricao: "S" },
+      { IdUnidade: "110002081", Sigla: "CREMEPE/PRESI/GABIN", Descricao: "G" },
+      { IdUnidade: "8", Sigla: "CREMEPE/MAIS", Descricao: "M" },
+    ];
+    const r = montarUnidadesParaBusca(null, [], catalogo);
+    expect(r.map((x) => x.IdUnidade)).toEqual([
+      "110002086", // SEATE
+      "110002081", // GABIN
+      "110002092", // PROTOCOLO
+      "9",
+      "8",
+    ]);
+  });
+
+  it("modo completo com base: conhecidas antes, prioritárias deduplicadas", () => {
+    const catalogo = [
+      { IdUnidade: "110002086", Sigla: "CREMEPE/SECRET. G./SEATE", Descricao: "S" },
+      { IdUnidade: "2", Sigla: "CREMEPE/B", Descricao: "B" },
+    ];
+    const r = montarUnidadesParaBusca(
+      JSON.stringify([{ id: "110002086" }]), // SEATE já é a base
+      [{ id: "3", sigla: "CREMEPE/C", descricao: "C" }],
+      catalogo,
+    );
+    expect(r.map((x) => x.IdUnidade)).toEqual(["110002086", "3", "2"]);
+  });
 });

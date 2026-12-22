@@ -148,6 +148,164 @@ describe("POST /processos", () => {
   });
 });
 
+describe("Sincronização em 2 estágios + unidadeAtual como atalho", () => {
+  const procSync = {
+    id: "proc-sync",
+    numeroSei: "26.17.000000002-2",
+    statusSistema: "em_andamento",
+    unidadeAtual: null,
+    unidades: '[{"id":"u-aberta","sigla":"CREMEPE/ABERTA","descricao":"A"}]',
+    unidadeSincronizacao: JSON.stringify([{ id: "u-base" }]),
+    andamentos:
+      '[{"id":"a0","descricao":"X","dataHora":"01/01/2026 10:00:00","usuario":"u","unidade":"CREMEPE/BASE"}]',
+    ultimoAndamento:
+      '{"descricao":"X","dataHora":"01/01/2026 10:00:00","usuario":"u","unidade":"CREMEPE/BASE"}',
+    procedimentosRelacionados: "[]",
+    procedimentosAnexados: "[]",
+    resumoIa: null,
+    nivelAcesso: "Público",
+    linkSei: "http://sei",
+    sincronizadoEm: new Date(),
+    tags: [], // include de tags na resposta do sync
+  };
+
+  const topoAndamento = {
+    IdAndamento: "a1",
+    Descricao: "X",
+    DataHora: "01/01/2026 10:00:00",
+    Usuario: { Sigla: "", Nome: "u" },
+    Unidade: { IdUnidade: "u-base", Sigla: "CREMEPE/BASE", Descricao: "" },
+  };
+
+  const seiResposta = (extra: any = {}) => ({
+    TipoProcedimento: null,
+    Especificacao: "Esp",
+    Assuntos: [],
+    Interessados: [],
+    NivelAcesso: "Público",
+    LinkAcesso: "http://sei",
+    DataAutuacao: "01/01/2026",
+    UnidadeAtual: null,
+    UnidadeConsulta: { IdUnidade: "u-base", Sigla: "CREMEPE/SECRET. G./SEATE", Descricao: "" },
+    UnidadesProcedimentoAberto: [
+      { Unidade: { IdUnidade: "u-aberta", Sigla: "CREMEPE/ABERTA", Descricao: "A" } },
+    ],
+    ProcedimentosRelacionados: [],
+    ProcedimentosAnexados: [],
+    UltimoAndamento: {
+      Descricao: "X",
+      DataHora: "01/01/2026 10:00:00",
+      Usuario: { Nome: "u" },
+      Unidade: { Sigla: "CREMEPE/BASE" },
+    },
+    ...extra,
+  });
+
+  const catalogo = [
+    { IdUnidade: "u-seate", Sigla: "CREMEPE/SECRET. G./SEATE", Descricao: "" },
+    { IdUnidade: "u-outro", Sigla: "CREMEPE/OUTRO", Descricao: "" },
+  ];
+
+  beforeEach(() => {
+    vi.mocked(prisma.process.findUnique).mockResolvedValue(procSync as any);
+    vi.mocked(listarUnidades).mockResolvedValue(catalogo as any);
+    vi.mocked(consultarProcedimento).mockResolvedValue(seiResposta() as any);
+  });
+
+  const sincronizar = () => request(app).post("/proc-sync/sincronizar").set(auth());
+
+  it("estágio1: só as conhecidas (base ∪ abertas), sem tocar no catálogo", async () => {
+    vi.mocked(listarAndamentos).mockResolvedValue({ andamentos: [topoAndamento], completo: true } as any);
+
+    const r = await sincronizar();
+    expect(r.status).toBe(200);
+    expect(listarAndamentos).toHaveBeenCalledTimes(1);
+    const unidades = vi.mocked(listarAndamentos).mock.calls[0][1] as any[];
+    expect(unidades.map((u) => u.IdUnidade)).toEqual(["u-base", "u-aberta"]);
+    // as prioritárias do catálogo NÃO são tocadas quando o topo confere
+    expect(unidades.some((u) => u.IdUnidade === "u-seate")).toBe(false);
+  });
+
+  it("grava a unidade que respondeu o consult em unidadeAtual (atalho do próximo sync)", async () => {
+    vi.mocked(listarAndamentos).mockResolvedValue({ andamentos: [topoAndamento], completo: true } as any);
+
+    await sincronizar();
+    const update = vi.mocked(prisma.process.update).mock.calls.at(-1)![0];
+    expect(JSON.parse(update.data.unidadeAtual)).toMatchObject({
+      id: "u-base",
+      sigla: "CREMEPE/SECRET. G./SEATE",
+    });
+  });
+
+  it("topo do SEI fora do estágio1 → fallback completo com prioritárias na frente", async () => {
+    vi.mocked(listarAndamentos)
+      .mockResolvedValueOnce({
+        andamentos: [{ ...topoAndamento, Descricao: "OUTRA COISA" }],
+        completo: true,
+      } as any)
+      .mockResolvedValueOnce({ andamentos: [topoAndamento], completo: true } as any);
+
+    await sincronizar();
+    expect(listarAndamentos).toHaveBeenCalledTimes(2);
+    const completa = vi.mocked(listarAndamentos).mock.calls[1][1] as any[];
+    expect(completa.map((u) => u.IdUnidade)).toEqual(["u-base", "u-aberta", "u-seate", "u-outro"]);
+  });
+
+  it("sem base (1º sync) → varredura completa direto, já com prioritárias", async () => {
+    vi.mocked(prisma.process.findUnique).mockResolvedValue({ ...procSync, unidadeSincronizacao: null } as any);
+    vi.mocked(listarAndamentos).mockResolvedValue({ andamentos: [topoAndamento], completo: true } as any);
+
+    await sincronizar();
+    expect(listarAndamentos).toHaveBeenCalledTimes(1);
+    const completa = vi.mocked(listarAndamentos).mock.calls[0][1] as any[];
+    expect(completa.map((u) => u.IdUnidade)).toEqual(["u-aberta", "u-seate", "u-outro"]);
+  });
+
+  it("inclusão grava unidadeAtual a partir da unidade que respondeu", async () => {
+    const registro = {
+      id: "novo1",
+      numeroSei: "26.17.000000009-9",
+      tipo: null,
+      especificacao: "Esp",
+      dataAutuacao: "01/01/2026",
+      nivelAcesso: "Público",
+      linkSei: "http://sei",
+      assuntos: "[]",
+      interessados: "[]",
+      unidadeAtual: null,
+      unidades: "[]",
+      andamentos: "[]",
+      procedimentosRelacionados: "[]",
+      procedimentosAnexados: "[]",
+      ultimoAndamento: null,
+      resumoIa: null,
+      statusSistema: "em_andamento",
+      sincronizadoEm: "2026-01-01T00:00:00Z",
+      createdAt: "2026-01-01T00:00:00Z",
+      buscaNormalizada: "",
+      tags: [],
+    };
+    // findUnique: por numeroSei (checagem de duplicidade) → null; por id (leitura
+    // final da resposta) → o registro criado.
+    vi.mocked(prisma.process.findUnique).mockImplementation(((args: any) =>
+      args.where.numeroSei
+        ? Promise.resolve(null)
+        : Promise.resolve({ ...registro })) as any);
+    vi.mocked(consultarProcedimento).mockResolvedValue(
+      seiResposta({ UnidadeConsulta: { IdUnidade: "u-seate", Sigla: "CREMEPE/SECRET. G./SEATE", Descricao: "" } }) as any,
+    );
+    vi.mocked(prisma.process.create).mockResolvedValue(registro as any);
+
+    const r = await request(app).post("/").set(auth()).send({ numeroSei: "26.17.000000009-9" });
+    expect(r.status).toBe(201);
+    const data = vi.mocked(prisma.process.create).mock.calls[0][0].data as any;
+    expect(JSON.parse(data.unidadeAtual)).toMatchObject({
+      id: "u-seate",
+      sigla: "CREMEPE/SECRET. G./SEATE",
+    });
+  });
+});
+
 describe("ACL das anotações (L4: o :id do processo vale)", () => {
   const procAcessivel = {
     id: "proc1",

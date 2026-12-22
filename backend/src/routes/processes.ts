@@ -293,6 +293,30 @@ export function syncSemAlteracoes(p: {
 /** Sincronizações do mesmo processo são serializadas (sem execução concorrente). */
 const executarSyncSerializado = criarSerializador();
 
+/**
+ * JSON de `unidadeAtual` a partir da resposta do consult: o campo CFM
+ * `UnidadeAtual` quando existir, senão a unidade que respondeu
+ * (`UnidadeConsulta`). É o atalho da próxima sincronização — sem ele, o
+ * SEI v3.1 não devolve unidade nenhuma e todo consult varre as127
+ * unidades (média de36 ≈ 34 s por processo).
+ */
+function unidadeAtualJson(
+  seiData: {
+    UnidadeAtual?: { IdUnidade: string; Sigla: string; Descricao: string } | null;
+    UnidadeConsulta?: { IdUnidade: string; Sigla: string; Descricao: string } | null;
+  },
+  anterior?: string | null,
+): string | null {
+  const u = seiData.UnidadeAtual || seiData.UnidadeConsulta || null;
+  if (!u) return anterior ?? null;
+  if (u.Sigla) return JSON.stringify({ id: u.IdUnidade, sigla: u.Sigla, descricao: u.Descricao || "" });
+  try {
+    const a = anterior ? JSON.parse(anterior) : null;
+    if (a && a.id === u.IdUnidade) return anterior!; // mesma unidade: mantém sigla/descrição já gravados
+  } catch { /* ignore */ }
+  return JSON.stringify({ id: u.IdUnidade, sigla: u.Sigla, descricao: u.Descricao || "" });
+}
+
 export function syncProcesso(procId: string, opcoes?: { forcarHistorico?: boolean }): Promise<SyncResult> {
   return executarSyncSerializado(procId, () => executaSyncProcesso(procId, opcoes));
 }
@@ -349,21 +373,64 @@ async function executaSyncProcesso(procId: string, opcoes?: { forcarHistorico?: 
   })) {
     let todasUnidades: any[] = [];
     try { todasUnidades = await listarUnidades(); } catch { /* ignore */ }
-    const unidadesParaBuscar = montarUnidadesParaBusca(proc.unidadeSincronizacao, unidadesAbertas, todasUnidades);
 
-    if (unidadesParaBuscar.length > 0) {
+    const aplicarResultado = (resultado: { andamentos: any[]; completo: boolean }): boolean => {
+      // Lote incompleto (ex.: timeout de 12s em algum lote SOAP) é descartado:
+      // substituir o histórico armazenado por uma lista parcial apagaria
+      // andamentos — o refetch acontece na próxima sincronização.
+      if (!resultado.completo) return false;
+      andamentosSync = resultado.andamentos;
+      if (andamentosSync.length > 0) {
+        unidadesComDados = Array.from(new Set(andamentosSync.map((a: any) => a.Unidade?.IdUnidade).filter(Boolean)));
+      }
+      return true;
+    };
+
+    // Estágio1 — só as unidades CONHECIDAS (unidadeSincronizacao ∪ abertas):
+    // 1–3 unidades em uma rodada (~1 s) em vez das127 (~13 s). Confia no
+    // resultado apenas se ele bate com o último andamento que o SEI reporta:
+    // a base cobre o histórico, as abertas cobrem o que é novo — se o topo
+    // não está aqui, o conjunto conhecido está incompleto e vale o completo.
+    const temBase = (() => {
+      if (!proc.unidadeSincronizacao) return false;
       try {
-        const resultado = await listarAndamentos(proc.numeroSei, unidadesParaBuscar);
-        // Lote incompleto (ex.: timeout de 12s em algum lote SOAP) é descartado:
-        // substituir o histórico armazenado por uma lista parcial apagaria
-        // andamentos — o refetch acontece na próxima sincronização.
-        if (resultado.completo) {
-          andamentosSync = resultado.andamentos;
-          if (andamentosSync.length > 0) {
-            unidadesComDados = Array.from(new Set(andamentosSync.map((a: any) => a.Unidade?.IdUnidade).filter(Boolean)));
-          }
+        const v = JSON.parse(proc.unidadeSincronizacao);
+        return Array.isArray(v) ? v.length > 0 : Boolean(v);
+      } catch {
+        return true; // formato legado (id cru)
+      }
+    })();
+    const ultimo = seiData.UltimoAndamento;
+    const topoConfere = (r: { andamentos: any[] }) =>
+      ultimo
+        ? r.andamentos.some((a) => a.DataHora === ultimo.DataHora && a.Descricao === ultimo.Descricao)
+        : r.andamentos.length > 0;
+
+    let buscarCompleto = !temBase; // sem base: completa é a única fonte (custo pago uma vez)
+    if (!buscarCompleto) {
+      const conhecidas = montarUnidadesParaBusca(proc.unidadeSincronizacao, unidadesAbertas, []);
+      if (conhecidas.length > 0) {
+        try {
+          const parcial = await listarAndamentos(proc.numeroSei, conhecidas);
+          if (!(parcial.completo && topoConfere(parcial))) buscarCompleto = true;
+          else aplicarResultado(parcial);
+        } catch {
+          buscarCompleto = true;
         }
-      } catch { /* ignore */ }
+      } else {
+        buscarCompleto = true;
+      }
+    }
+
+    // Fallback completo — mesma completude de sempre, com as prioritárias
+    // (SEATE > GABIN > PROTOCOLO) na frente da fila do catálogo.
+    if (buscarCompleto) {
+      const completo = montarUnidadesParaBusca(proc.unidadeSincronizacao, unidadesAbertas, todasUnidades);
+      if (completo.length > 0) {
+        try {
+          aplicarResultado(await listarAndamentos(proc.numeroSei, completo));
+        } catch { /* ignore */ }
+      }
     }
   }
 
@@ -456,7 +523,7 @@ async function executaSyncProcesso(procId: string, opcoes?: { forcarHistorico?: 
       nivelAcesso: seiData.NivelAcesso || proc.nivelAcesso,
       linkSei: seiData.LinkAcesso || proc.linkSei,
       statusSistema: novoStatus,
-      unidadeAtual: seiData.UnidadeAtual ? JSON.stringify({ id: seiData.UnidadeAtual.IdUnidade, sigla: seiData.UnidadeAtual.Sigla, descricao: seiData.UnidadeAtual.Descricao }) : proc.unidadeAtual,
+      unidadeAtual: unidadeAtualJson(seiData, proc.unidadeAtual),
       unidades: unidadesParaGravar,
       andamentos: andamentosSync.length > 0
         ? JSON.stringify(andamentosSync.map((a) => ({ id: a.IdAndamento, descricao: a.Descricao, dataHora: a.DataHora, usuario: a.Usuario?.Nome || "", unidade: a.Unidade?.Sigla || "" })))
@@ -1368,11 +1435,7 @@ router.post("/", async (req: Request, res: Response) => {
         nivelAcesso: seiData.NivelAcesso || null,
         linkSei: seiData.LinkAcesso || null,
         statusSistema: (concluido || paiFinalizado) ? "finalizado" : "em_andamento",
-        unidadeAtual: seiData.UnidadeAtual ? JSON.stringify({
-          id: seiData.UnidadeAtual.IdUnidade,
-          sigla: seiData.UnidadeAtual.Sigla,
-          descricao: seiData.UnidadeAtual.Descricao,
-        }) : null,
+        unidadeAtual: unidadeAtualJson(seiData),
         unidades: JSON.stringify(unidades.length > 0 ? unidades : unidadesDeHistorico(andamentosData)),
         andamentos: JSON.stringify(andamentosData.map((a) => ({
           id: a.IdAndamento,
