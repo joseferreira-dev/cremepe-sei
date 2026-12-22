@@ -570,8 +570,14 @@ router.get("/", async (req: Request, res: Response) => {
       where.resumoIa = null;
     } else if (resumo === "desatualizado") {
       // Resumo gerado ANTES do andamento mais recente do processo. Compara o
-      // resumo_gerado_em (epoch ms, UTC) com o maior dataHora de andamento
+      // resumo_gerado_em (epoch ms, UTC) com o andamento mais recente
       // ("DD/MM/YYYY HH:MM:SS", horário local UTC-3 → subtrai 3h).
+      //
+      // Usa o TOPO do histórico (`andamentos[0]`) em vez de `MAX(json_each)`:
+      // `listarAndamentos` grava ordenado do mais recente para o mais antigo
+      // (invariante validada no banco: 0 de 11.623 linhas divergem do MAX) e
+      // percorrer TODAS as entradas de andamentos custava ~1,2 s — só o topo
+      // derruba para ~451 ms com resultado idêntico (mesmos 539 ids).
       const desatualizados = await prisma.$queryRaw<Array<{ id: string }>>`
         SELECT p.id
         FROM processes p
@@ -579,17 +585,15 @@ router.get("/", async (req: Request, res: Response) => {
           AND TRIM(p.resumo_ia) <> ''
           AND p.resumo_gerado_em IS NOT NULL
           AND CAST(p.resumo_gerado_em AS INTEGER) <
-              CASE WHEN json_valid(p.andamentos) THEN COALESCE((
-                SELECT MAX(
-                  (julianday(
-                     substr(json_extract(j.value, '$.dataHora'), 7, 4) || '-' ||
-                     substr(json_extract(j.value, '$.dataHora'), 4, 2) || '-' ||
-                     substr(json_extract(j.value, '$.dataHora'), 1, 2) || ' ' ||
-                     substr(json_extract(j.value, '$.dataHora'), 12, 8)
-                   ) - 2440587.5) * 86400 - 10800) * 1000
-                FROM json_each(p.andamentos) AS j
-                WHERE length(json_extract(j.value, '$.dataHora')) = 19
-              ), -1) ELSE -1 END
+              CASE WHEN json_valid(p.andamentos)
+                    AND length(json_extract(p.andamentos, '$[0].dataHora')) = 19
+                   THEN ((julianday(
+                           substr(json_extract(p.andamentos, '$[0].dataHora'), 7, 4) || '-' ||
+                           substr(json_extract(p.andamentos, '$[0].dataHora'), 4, 2) || '-' ||
+                           substr(json_extract(p.andamentos, '$[0].dataHora'), 1, 2) || ' ' ||
+                           substr(json_extract(p.andamentos, '$[0].dataHora'), 12, 8)
+                         ) - 2440587.5) * 86400 - 10800) * 1000
+                   ELSE -1 END
       `;
       const conjuntoDesatualizados = new Set(desatualizados.map((r) => r.id));
       predicados.push((id) => conjuntoDesatualizados.has(id));
@@ -842,7 +846,17 @@ router.get("/parados", async (req: Request, res: Response) => {
 
     const processes = await prisma.process.findMany({
       where,
-      include: {
+      // select enxuto: a página de parados não usa resumoIa/assuntos/
+      // interessados/procedimentos (as colunas mais gordas depois de andamentos)
+      select: {
+        id: true,
+        numeroSei: true,
+        especificacao: true,
+        dataAutuacao: true,
+        nivelAcesso: true,
+        unidadeAtual: true,
+        unidades: true,
+        andamentos: true,
         tags: { include: { tag: true } },
       },
     });
@@ -914,6 +928,180 @@ router.get("/parados", async (req: Request, res: Response) => {
     res.status(500).json({ error: "Erro ao listar processos parados." });
   }
 });
+
+/**
+ * Agregados da página inicial (KPIs, top unidades/tipos, recentes, série
+ * diária e parados) em DUAS consultas esbeltas — o Dashboard baixava todos os
+ * processos em páginas de 500 (~57 MB, ~16 s) a cada carga/troca de aba.
+ */
+router.get("/resumo-geral", async (req: Request, res: Response) => {
+  try {
+    const { dateFrom = "", dateTo = "" } = req.query as Record<string, string>;
+
+    const user = await prisma.user.findUnique({ where: { id: req.user!.userId } });
+    const userRole = user?.role || "assistente";
+    const userUnits = await prisma.userUnit.findMany({ where: { userId: req.user!.userId } });
+    const userUnitSiglas = userUnits.map((u) => u.unitSigla);
+
+    if (userRole === "assistente" && userUnitSiglas.length === 0) {
+      res.json({
+        total: 0, emAndamento: 0, finalizados: 0, comResumo: 0, semResumo: 0, parados: 0,
+        porUnidade: [], porTipo: [], recentes: [],
+        evolucao: { autuacoes: {}, finais: {} },
+      });
+      return;
+    }
+
+    // Gate de período em SQL — espelho EXATO de `dentroDoPeriodo` (100% das
+    // linhas são DD/MM/YYYY, validado no banco). Sem o gate, o SQLite varre as
+    // páginas largas de `andamentos`/`resumo_ia` das ~11,6 mil linhas à toa
+    // (banco de 197 MB); o filtro de período continua sendo decidido em JS.
+    const isoOk = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+    const isoKey = "(substr(data_autuacao,7,4)||'-'||substr(data_autuacao,4,2)||'-'||substr(data_autuacao,1,2))";
+    let condPeriodo = "";
+    if (dateFrom && isoOk(dateFrom)) condPeriodo += ` AND ${isoKey} >= '${dateFrom}'`;
+    if (dateTo && isoOk(dateTo)) condPeriodo += ` AND ${isoKey} <= '${dateTo}'`;
+
+    // Q1: linhas esbeltas do período — sem resumoIa/andamentos inteiros
+    let sql = `
+      SELECT id, numero_sei AS numeroSei, tipo, especificacao,
+             data_autuacao AS dataAutuacao, status_sistema AS statusSistema,
+             created_at AS createdAt, unidades, unidade_atual AS unidadeAtual,
+             json_extract(andamentos, '$[0].dataHora') AS topoDataHora,
+             json_extract(ultimo_andamento, '$.dataHora') AS campoUltimo,
+             (resumo_ia IS NOT NULL AND TRIM(resumo_ia) <> '') AS temResumo
+      FROM processes WHERE 1=1${condPeriodo}`;
+    const params: string[] = [];
+    if (userRole === "assistente") {
+      sql += ` AND (${userUnitSiglas.map(() => `unidades LIKE ?`).join(" OR ")})`;
+      for (const sigla of userUnitSiglas) params.push(`%"sigla":"${sigla}"%`);
+    }
+    const rows = await prisma.$queryRawUnsafe(sql, ...params) as any[];
+
+    // Q2: parados GLOBAL (sem período), MESMO critério da rota /parados:
+    // em_andamento + com histórico + não-filho (anexado por alguém) — feito
+    // como COUNT(*) em SQL para não transferir as linhas largas.
+    let sqlParados = `
+      SELECT COUNT(*) AS n FROM processes p
+      WHERE p.status_sistema = 'em_andamento'
+        AND json_extract(p.andamentos, '$[0].dataHora') IS NOT NULL
+        AND p.numero_sei NOT IN (
+          SELECT json_extract(j.value, '$.numero') FROM processes p2, json_each(p2.procedimentos_anexados) AS j
+          WHERE p2.procedimentos_anexados LIKE '[{%' AND json_extract(j.value, '$.numero') IS NOT NULL
+        )`;
+    const paramsParados: string[] = [];
+    if (userRole === "assistente") {
+      sqlParados += ` AND (${userUnitSiglas.map(() => `p.unidades LIKE ?`).join(" OR ")})`;
+      for (const sigla of userUnitSiglas) paramsParados.push(`%"sigla":"${sigla}"%`);
+    }
+    const paradosRow = await prisma.$queryRawUnsafe(sqlParados, ...paramsParados) as any[];
+    const parados = Number(paradosRow?.[0]?.n ?? 0);
+
+    const ts = (v: any) => {
+      const n = typeof v === "bigint" ? Number(v) : typeof v === "number" ? v : Date.parse(String(v));
+      return Number.isFinite(n) ? n : 0;
+    };
+    // Espelho do `dayKey` do Dashboard: "DD/MM/YYYY", ISO ou data por fallback.
+    const diaBr = (v: string | null | undefined): string | null => {
+      if (!v) return null;
+      const br = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(v);
+      if (br) return `${br[3]}-${br[2]}-${br[1]}`;
+      const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
+      if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+      const t = Date.parse(v);
+      return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+    };
+
+    let total = 0, emAndamento = 0, finalizados = 0, comResumo = 0;
+    const porUnidade = new Map<string, number>();
+    const porTipo = new Map<string, number>();
+    const autuacoes = new Map<string, number>();
+    const finais = new Map<string, number>();
+    const recentes: { id: string; numeroSei: string; especificacao: string | null; statusSistema: string; sigla: string | null; ts: number }[] = [];
+
+    for (const r of rows) {
+      // `parados` já veio pronto da Q2 (contagem global); aqui só o do período.
+      if ((dateFrom || dateTo) && !dentroDoPeriodo(r.dataAutuacao, dateFrom, dateTo)) continue;
+      total++;
+      // `mapStatus` do frontend: tudo que não é finalizado conta como em andamento
+      const ehFinalizado = r.statusSistema === "finalizado";
+      if (ehFinalizado) finalizados++;
+      else emAndamento++;
+      if (r.temResumo) comResumo++;
+
+      if (!ehFinalizado) {
+        try {
+          const us = JSON.parse(r.unidades || "[]");
+          if (us.length > 0) {
+            for (const u of us) {
+              const s = (u?.sigla || "").trim();
+              if (s) porUnidade.set(s, (porUnidade.get(s) || 0) + 1);
+            }
+          } else if (r.unidadeAtual) {
+            // igual ao Dashboard antigo: sem unidades, usa unidadeAtual
+            const ua = JSON.parse(r.unidadeAtual);
+            const s = (ua?.sigla || "").trim();
+            if (s) porUnidade.set(s, (porUnidade.get(s) || 0) + 1);
+          }
+        } catch { /* ignore */ }
+      }
+
+      const tipo = r.tipo || "Não informado";
+      porTipo.set(tipo, (porTipo.get(tipo) || 0) + 1);
+
+      const ka = diaBr(r.dataAutuacao);
+      if (ka) autuacoes.set(ka, (autuacoes.get(ka) || 0) + 1);
+
+      if (ehFinalizado) {
+        const kf = diaBr(r.topoDataHora) || diaBr(r.campoUltimo);
+        if (kf) finais.set(kf, (finais.get(kf) || 0) + 1);
+      }
+
+      recentes.push({
+        id: r.id,
+        numeroSei: r.numeroSei,
+        especificacao: r.especificacao,
+        statusSistema: r.statusSistema,
+        sigla: primeiraSigla(r.unidades),
+        ts: ts(r.createdAt) || 0,
+      });
+    }
+
+    const ordenar = (m: Map<string, number>) =>
+      Array.from(m.entries())
+        .map(([name, value]) => ({ name, value }))
+        .sort((a, b) => b.value - a.value);
+
+    res.json({
+      total,
+      emAndamento,
+      finalizados,
+      comResumo,
+      semResumo: total - comResumo,
+      parados,
+      porUnidade: ordenar(porUnidade).slice(0, 10),
+      porTipo: ordenar(porTipo).slice(0, 10),
+      recentes: recentes
+        .sort((a, b) => b.ts - a.ts)
+        .slice(0, 5)
+        .map(({ ts: _ts, ...r }) => r),
+      evolucao: { autuacoes: Object.fromEntries(autuacoes), finais: Object.fromEntries(finais) },
+    });
+  } catch (error) {
+    console.error("[PROCESSES] Resumo geral error:", error);
+    res.status(500).json({ error: "Erro ao montar o resumo geral." });
+  }
+});
+
+/** Primeira sigla das unidades (para os recentes do Dashboard). */
+function primeiraSigla(unidadesJson: string | null): string | null {
+  try {
+    const us = JSON.parse(unidadesJson || "[]");
+    return us[0]?.sigla || null;
+  } catch {
+    return null;
+  }
+}
 
 // Get process details
 router.get("/:id", async (req: Request, res: Response) => {

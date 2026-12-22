@@ -1,9 +1,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { Process } from '../types';
-import { listProcesses, listStalledProcesses } from '../api';
+import { getResumoGeral, type ResumoGeral } from '../api';
 import { criarGuardaResposta } from '../utils/staleGuard';
-import { ultimoAndamentoVisivel } from '../utils/process';
 import {
   BarChart,
   Bar,
@@ -35,65 +33,38 @@ function daysAgo(n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function dayKey(value: string): string | null {
-  if (!value) return null;
-  const br = value.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-  if (br) return `${br[3]}-${br[2].padStart(2, '0')}-${br[1].padStart(2, '0')}`;
-  const iso = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
-  const d = new Date(value);
-  if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-  return null;
-}
-
 function addDaysKey(key: string, days: number): string {
   const d = new Date(`${key}T00:00:00`);
   d.setDate(d.getDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
-async function fetchAll(dateFrom: string, dateTo: string): Promise<Process[]> {
-  const items: Process[] = [];
-  for (let page = 1; ; page++) {
-    const res = await listProcesses({
-      page,
-      limit: 500,
-      dateFrom: dateFrom || undefined,
-      dateTo: dateTo || undefined,
-    });
-    items.push(...res.processes);
-    if (page >= (res.totalPages || 1)) break;
-  }
-  return items;
-}
-
 export default function Dashboard() {
   const navigate = useNavigate();
-  const [processes, setProcesses] = useState<Process[]>([]);
+  const [resumo, setResumo] = useState<ResumoGeral | null>(null);
   const [loading, setLoading] = useState(true);
   const [defaultFrom] = useState(() => daysAgo(31));
   const [dateFrom, setDateFrom] = useState(defaultFrom);
   const [dateTo, setDateTo] = useState('');
-  const [stalledCount, setStalledCount] = useState<number | null>(null);
   const [loadError, setLoadError] = useState(false);
 
   // Guarda de resposta obsoleta: trocas rápidas de período/aba não deixam uma
-  // resposta antiga (fetchAll paginado, lento) sobrescrever o período novo.
+  // resposta antiga (agregado do servidor) sobrescrever o período novo.
   const guardaRef = useRef(criarGuardaResposta());
   const guarda = guardaRef.current;
 
   const loadData = useCallback(() => {
     const rodada = guarda.proxima();
     setLoading(true);
-    fetchAll(dateFrom, dateTo)
-      .then((ps) => {
+    getResumoGeral(dateFrom, dateTo)
+      .then((r) => {
         if (!guarda.vigente(rodada)) return;
-        setProcesses(ps);
+        setResumo(r);
         setLoadError(false);
       })
       .catch(() => {
         if (!guarda.vigente(rodada)) return;
-        setProcesses([]);
+        setResumo(null);
         setLoadError(true); // falha NÃO é "nenhum processo no período"
       })
       .finally(() => { if (guarda.vigente(rodada)) setLoading(false); });
@@ -106,44 +77,15 @@ export default function Dashboard() {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [loadData]);
 
-  useEffect(() => {
-    listStalledProcesses()
-      .then((items) => setStalledCount(items.length))
-      .catch(() => setStalledCount(null));
-  }, []);
+  const total = resumo?.total ?? 0;
+  const emAndamento = resumo?.emAndamento ?? 0;
+  const finalizados = resumo?.finalizados ?? 0;
+  const comResumo = resumo?.comResumo ?? 0;
+  const semResumo = resumo?.semResumo ?? 0;
 
-  const total = processes.length;
-  const emAndamento = processes.filter((p) => p.status === 'em_andamento').length;
-  const finalizados = processes.filter((p) => p.status === 'finalizado').length;
-  const comResumo = processes.filter((p) => p.resumoIa).length;
-  const semResumo = total - comResumo;
+  const byUnit = useMemo(() => resumo?.porUnidade ?? [], [resumo]);
 
-  const byUnit = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const p of processes.filter((proc) => proc.status === 'em_andamento')) {
-      if (p.unidades.length > 0) {
-        for (const u of p.unidades) counts[u.sigla] = (counts[u.sigla] || 0) + 1;
-      } else if (p.unidadeAtual?.sigla) {
-        counts[p.unidadeAtual.sigla] = (counts[p.unidadeAtual.sigla] || 0) + 1;
-      }
-    }
-    return Object.entries(counts)
-      .map(([name, value]) => ({ name: name.replace(/\s+/g, ' ').trim(), value }))
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 10);
-  }, [processes]);
-
-  const byTipo = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const p of processes) {
-      const t = p.tipo || 'Não informado';
-      counts[t] = (counts[t] || 0) + 1;
-    }
-    return Object.entries(counts)
-      .map(([name, value]) => ({ name, value }))
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 10);
-  }, [processes]);
+  const byTipo = useMemo(() => resumo?.porTipo ?? [], [resumo]);
 
   const tipoTickWidth = useMemo(
     () => Math.ceil((Math.max(1, ...byTipo.map((t) => t.name.length)) * 6 + 12) / 2),
@@ -154,18 +96,15 @@ export default function Dashboard() {
     const autuacoes = new Map<string, number>();
     const finais = new Map<string, number>();
     const allKeys = new Set<string>();
-    for (const p of processes) {
-      const ka = dayKey(p.dataAutuacao || '');
-      if (ka) {
-        autuacoes.set(ka, (autuacoes.get(ka) || 0) + 1);
-        allKeys.add(ka);
+    // Séries já agregadas pelo servidor (chaves YYYY-MM-DD)
+    if (resumo) {
+      for (const [k, v] of Object.entries(resumo.evolucao.autuacoes)) {
+        autuacoes.set(k, v);
+        allKeys.add(k);
       }
-      if (p.status === 'finalizado') {
-        const kf = dayKey(ultimoAndamentoVisivel(p)?.dataHora || '');
-        if (kf) {
-          finais.set(kf, (finais.get(kf) || 0) + 1);
-          allKeys.add(kf);
-        }
+      for (const [k, v] of Object.entries(resumo.evolucao.finais)) {
+        finais.set(k, v);
+        allKeys.add(k);
       }
     }
     if (allKeys.size === 0) {
@@ -218,7 +157,7 @@ export default function Dashboard() {
     }
 
     return { points, spanDays, dayTicks, monthTicks };
-  }, [processes]);
+  }, [resumo]);
 
   // Eixo X da evolução: dias se a janela do gráfico for de no máximo 1 mês (31 dias), senão meses
   const evoDayAxis = byDay.spanDays <= 31;
@@ -229,10 +168,7 @@ export default function Dashboard() {
     return `${MONTH_NAMES[parseInt(month, 10) - 1]}${isFirst || month === '01' ? '/' + k.slice(2, 4) : ''}`;
   };
 
-  const recent = useMemo(
-    () => [...processes].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, 5),
-    [processes]
-  );
+  const recent = useMemo(() => resumo?.recentes ?? [], [resumo]);
 
   const kpis = [
     { label: 'Total de Processos', value: total, color: '#009C60', icon: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z', path: '/processos' },
@@ -240,7 +176,7 @@ export default function Dashboard() {
     { label: 'Finalizados', value: finalizados, color: '#8DC63F', icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z', path: '/processos?status=finalizado' },
     { label: 'Com Resumo', value: comResumo, color: '#29ABE2', icon: 'M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z', path: '/processos?resumo=1' },
     { label: 'Sem Resumo', value: semResumo, color: '#F59E0B', icon: 'M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z', path: '/processos/sem-resumo' },
-    { label: 'Processos Parados', value: stalledCount, color: '#6B7280', icon: 'M12 6v6l4 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z', path: '/parados' },
+    { label: 'Processos Parados', value: resumo ? resumo.parados : null, color: '#6B7280', icon: 'M12 6v6l4 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z', path: '/parados' },
   ];
 
   const hasPeriod = dateFrom !== defaultFrom || Boolean(dateTo);
@@ -301,7 +237,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {loading && processes.length === 0 ? (
+      {loading && !resumo ? (
         <div className="flex flex-col items-center justify-center gap-3 py-24">
           <Spinner size="w-9 h-9" color="#009C60" />
           <p className="text-sm text-gray-600">Carregando processos…</p>
@@ -387,7 +323,7 @@ export default function Dashboard() {
               </div>
               <div className="space-y-3">
                 {recent.map((p) => {
-                  const cfg = statusConfig[p.status] || statusConfig.em_andamento;
+                  const cfg = statusConfig[p.statusSistema] || statusConfig.em_andamento;
                   return (
                     <a
                       key={p.id}
@@ -403,7 +339,7 @@ export default function Dashboard() {
                         <p className="text-sm font-medium text-gray-800 truncate">{p.especificacao}</p>
                       </div>
                       <div className="text-xs text-gray-400 shrink-0">
-                        {p.unidades.length > 0 ? p.unidades[0].sigla : '—'}
+                        {p.sigla || '—'}
                       </div>
                     </a>
                   );

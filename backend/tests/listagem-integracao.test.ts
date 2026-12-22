@@ -64,4 +64,33 @@ describe.skipIf(!temBanco)("listagem com filtro de periodo (integracao Prisma re
     expect(r.status).toBe(200);
     expect(r.body.processes.length).toBeLessThanOrEqual(10);
   }, 60000);
+
+  it("invariante do filtro desatualizado: andamentos[0] é o mais recente", async () => {
+    // O SQL de resumo=desatualizado usa o TOPO do histórico em vez de
+    // MAX(json_each) (2,7x mais rápido com resultado identico). Se algum
+    // caminho de escrita gravar o histórico fora de ordem, este teste falha
+    // antes de o filtro passar a errar silenciosamente.
+    const linhas = await prisma.$queryRaw<Array<{ n: bigint }>>`
+      SELECT COUNT(*) AS n FROM processes p
+      WHERE json_valid(p.andamentos)
+        AND json_array_length(p.andamentos) > 0
+        AND (SELECT MAX(
+                substr(json_extract(j.value, '$.dataHora'), 7, 4) || '-' ||
+                substr(json_extract(j.value, '$.dataHora'), 4, 2) || '-' ||
+                substr(json_extract(j.value, '$.dataHora'), 1, 2) || ' ' ||
+                substr(json_extract(j.value, '$.dataHora'), 12, 8)
+              )
+              FROM json_each(p.andamentos) AS j
+              WHERE length(json_extract(j.value, '$.dataHora')) = 19
+            ) IS NOT (SELECT CASE WHEN length(json_extract(p.andamentos, '$[0].dataHora')) = 19
+                    THEN substr(json_extract(p.andamentos, '$[0].dataHora'), 7, 4) || '-' ||
+                         substr(json_extract(p.andamentos, '$[0].dataHora'), 4, 2) || '-' ||
+                         substr(json_extract(p.andamentos, '$[0].dataHora'), 1, 2) || ' ' ||
+                         substr(json_extract(p.andamentos, '$[0].dataHora'), 12, 8)
+                  END)
+        -- IS NOT (null-safe): topo sem dataHora válida com outro andamento
+        -- válido seria divergência e não pode escapar por "<>" (NULL)
+    `;
+    expect(Number(linhas[0]?.n ?? -1)).toBe(0);
+  }, 120000);
 });

@@ -73,6 +73,8 @@ model Process {
   syncLogs    SyncLog[]
   resumoFonte ProcessResumoFonte?
 
+  @@index([createdAt])
+  @@index([statusSistema])
   @@map("processes")
 }
 

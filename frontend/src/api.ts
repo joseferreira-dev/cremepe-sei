@@ -252,6 +252,28 @@ export async function listDistinctTipos(): Promise<string[]> {
   return data.tipos || [];
 }
 
+/** Agregados da página inicial (uma requisição — antes baixava todas as páginas). */
+export interface ResumoGeral {
+  total: number;
+  emAndamento: number;
+  finalizados: number;
+  comResumo: number;
+  semResumo: number;
+  parados: number;
+  porUnidade: { name: string; value: number }[];
+  porTipo: { name: string; value: number }[];
+  recentes: { id: string; numeroSei: string; especificacao: string | null; statusSistema: string; sigla: string | null }[];
+  evolucao: { autuacoes: Record<string, number>; finais: Record<string, number> };
+}
+
+export async function getResumoGeral(dateFrom?: string, dateTo?: string): Promise<ResumoGeral> {
+  const qs = new URLSearchParams();
+  if (dateFrom) qs.set('dateFrom', dateFrom);
+  if (dateTo) qs.set('dateTo', dateTo);
+  const q = qs.toString();
+  return request<ResumoGeral>(`/processos/resumo-geral${q ? `?${q}` : ''}`);
+}
+
 export interface StalledProcess {
   id: string;
   numeroSei: string;
