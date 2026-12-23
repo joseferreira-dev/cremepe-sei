@@ -109,6 +109,11 @@ router.post("/sugestao-encaminhamento", upload.array("files", 20), async (req: R
 interface SyncResult {
   status: "success" | "skipped" | "error";
   mensagem: string;
+  /** Presente quando ESTE sync mudou o status (ex.: contagem de
+   *  reaberturas/finalizações no lote) — status antes/depois já estavam em
+   *  memória, custo zero. */
+  statusAnterior?: string;
+  statusNovo?: string;
 }
 
 interface ProcessoAcesso {
@@ -292,6 +297,22 @@ export function syncSemAlteracoes(p: {
 
 /** Sincronizações do mesmo processo são serializadas (sem execução concorrente). */
 const executarSyncSerializado = criarSerializador();
+
+/**
+ * Fila única de escrita do `processes` — create/update/delete compartilham a
+ * mesma cadeia de promessas e rodam UM de cada vez. O SQLite serializa
+ * escritas por arquivo; com5 atualizações simultâneas (sincronização em
+ * lote), o engine do Prisma espera o lock de forma SÍNCRONA nas worker
+ * threads e o detentor do lock não consegue thread para o COMMIT — deadlock
+ * interno e `P1008 Socket timeout` (prisma#29870, reproduzido em lote real).
+ * Com1 write em voo + WAL, a espera desaparece: cada atualização custa ~ms.
+ */
+let filaEscrita: Promise<unknown> = Promise.resolve();
+export function comFilaDeEscrita<T>(op: () => Promise<T>): Promise<T> {
+  const resultado = filaEscrita.then(op, op);
+  filaEscrita = resultado.then(() => undefined, () => undefined);
+  return resultado;
+}
 
 /**
  * JSON de `unidadeAtual` a partir da resposta do consult: o campo CFM
@@ -491,10 +512,12 @@ async function executaSyncProcesso(procId: string, opcoes?: { forcarHistorico?: 
       statusFinalizado: proc.statusSistema === "finalizado",
     })
   ) {
-    await prisma.process.update({
-      where: { id: proc.id },
-      data: { sincronizadoEm: new Date() },
-    });
+    await comFilaDeEscrita(() =>
+      prisma.process.update({
+        where: { id: proc.id },
+        data: { sincronizadoEm: new Date() },
+      }),
+    );
     return { status: "success", mensagem: "Sincronizado. Sem alterações." };
   }
 
@@ -516,7 +539,7 @@ async function executaSyncProcesso(procId: string, opcoes?: { forcarHistorico?: 
     unidadesGravadas(novoStatus, unidadesReais, unidadesDeHistorico(andamentosFinais)),
   );
 
-  await prisma.process.update({
+  await comFilaDeEscrita(() => prisma.process.update({
     where: { id: proc.id },
     data: {
       ...dadosPesquisaveis,
@@ -535,9 +558,11 @@ async function executaSyncProcesso(procId: string, opcoes?: { forcarHistorico?: 
       buscaNormalizada: montarBuscaNormalizada(dadosPesquisaveis),
       sincronizadoEm: new Date(),
     },
-  });
+  }));
 
-  return { status: "success", mensagem: "Sincronizado." };
+  return proc.statusSistema !== novoStatus
+    ? { status: "success", mensagem: "Sincronizado.", statusAnterior: proc.statusSistema, statusNovo: novoStatus }
+    : { status: "success", mensagem: "Sincronizado." };
 }
 
 // List processes with pagination, search, and filters
@@ -1428,7 +1453,7 @@ router.post("/", async (req: Request, res: Response) => {
       resumoIa: null,
     };
 
-    const processo = await prisma.process.create({
+    const processo = await comFilaDeEscrita(() => prisma.process.create({
       data: {
         ...dadosPesquisaveis,
         dataAutuacao: seiData.DataAutuacao || null,
@@ -1463,7 +1488,7 @@ router.post("/", async (req: Request, res: Response) => {
         buscaNormalizada: montarBuscaNormalizada(dadosPesquisaveis),
         sincronizadoEm: new Date(),
       },
-    });
+    }));
 
     await prisma.syncLog.create({
       data: {
@@ -1528,29 +1553,50 @@ router.post("/sincronizar-lote", async (req: Request, res: Response) => {
     try { todasUnidades = await listarUnidades(); } catch { /* ignore */ }
 
     const CONCURRENCY = 5;
-    const results: { id: string; status: string; mensagem: string }[] = [];
+    const results: (SyncResult & { id: string })[] = [];
 
     for (let i = 0; i < idsUnicos.length; i += CONCURRENCY) {
       const lote = idsUnicos.slice(i, i + CONCURRENCY);
-      const resultadosLote = await Promise.all(lote.map(async (id: string) => {
-        const proc = await prisma.process.findUnique({ where: { id } });
-        if (!proc) return { id, status: "error", mensagem: "Processo não encontrado." };
-        if (proc.statusSistema === "finalizado" && !isAdmin) {
-          return { id, status: "skipped", mensagem: "Processo já finalizado." };
-        }
-        if (!isAdmin) {
-          const acesso = verificarAcessoProcesso(proc, userRole, userUnitSiglas);
-          if (!acesso.permitido) {
-            return { id, status: "skipped", mensagem: acesso.motivo || "Acesso negado." };
+      const resultadosLote = await Promise.all(lote.map(async (id: string): Promise<SyncResult & { id: string }> => {
+        try {
+          const proc = await prisma.process.findUnique({ where: { id } });
+          if (!proc) return { id, status: "error", mensagem: "Processo não encontrado." };
+          if (proc.statusSistema === "finalizado" && !isAdmin) {
+            return { id, status: "skipped", mensagem: "Processo já finalizado." };
           }
+          if (!isAdmin) {
+            const acesso = verificarAcessoProcesso(proc, userRole, userUnitSiglas);
+            if (!acesso.permitido) {
+              return { id, status: "skipped", mensagem: acesso.motivo || "Acesso negado." };
+            }
+          }
+          const result = await syncProcesso(id);
+          return { id, ...result };
+        } catch (erro: any) {
+          // Uma falha isolada (ex.: timeout P1008 de um update) NÃO derruba o
+          // lote inteiro: vira "falha" contada e os demais processos seguem.
+          return { id, status: "error", mensagem: erro?.message || "Erro na sincronização." };
         }
-        const result = await syncProcesso(id);
-        return { id, ...result };
       }));
       results.push(...resultadosLote);
     }
 
-    res.json({ results, total: idsUnicos.length });
+    // Contagem do lote para o usuário: acertos/erros/pulados já vinham por
+    // id; as transições de status usam os campos devolvidos pelo próprio
+    // sync (status antes/depois já em memória — nenhuma consulta extra,
+    // custo zero de performance).
+    const resumo = { sincronizados: 0, pulados: 0, falhas: 0, reabertos: 0, finalizados: 0 };
+    for (const r of results) {
+      if (r.status === "error") resumo.falhas++;
+      else if (r.status === "skipped") resumo.pulados++;
+      else resumo.sincronizados++;
+      if (r.statusAnterior && r.statusNovo && r.statusAnterior !== r.statusNovo) {
+        if (r.statusNovo === "finalizado") resumo.finalizados++;
+        else resumo.reabertos++;
+      }
+    }
+
+    res.json({ results, total: idsUnicos.length, resumo });
   } catch (error) {
     console.error("[PROCESSES] Batch sync error:", error);
     res.status(500).json({ error: "Erro na sincronização em lote." });
@@ -1686,10 +1732,10 @@ router.put("/:id", async (req: Request, res: Response) => {
       mudancas.push(`status: ${process.statusSistema} → ${statusSistema}`);
     }
 
-    const updated = await prisma.process.update({
+    const updated = await comFilaDeEscrita(() => prisma.process.update({
       where: { id: req.params.id },
       data: updateData,
-    });
+    }));
 
     if (tagIds !== undefined) {
       const validacao = normalizarTagIds(tagIds);
@@ -1760,7 +1806,7 @@ router.delete("/:id", async (req: Request, res: Response) => {
       return;
     }
 
-    await prisma.process.delete({ where: { id: req.params.id } });
+    await comFilaDeEscrita(() => prisma.process.delete({ where: { id: req.params.id } }));
     await registrarAuditoria(req, "excluir processo", process.numeroSei, `status anterior: ${process.statusSistema}`);
     res.json({ message: "Processo excluído com sucesso." });
   } catch (error) {
@@ -1799,14 +1845,14 @@ router.post("/:id/resumo/save", async (req: Request, res: Response) => {
       return;
     }
 
-    const updated = await prisma.process.update({
+    const updated = await comFilaDeEscrita(() => prisma.process.update({
       where: { id: process.id },
       data: {
         resumoIa: resumo.trim(),
         buscaNormalizada: montarBuscaNormalizada({ ...process, resumoIa: resumo.trim() }),
         resumoGeradoEm: new Date(),
       },
-    });
+    }));
 
     // Texto que originou o resumo (tabela própria, fora de qualquer busca):
     // string não vazia grava/atualiza; string vazia ou null remove; omitido mantém

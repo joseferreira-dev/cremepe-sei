@@ -325,7 +325,21 @@ export async function syncProcess(id: string): Promise<Process> {
   return mapProcess(data);
 }
 
-export async function syncBatch(ids: string[]): Promise<{ results: { id: string; status: string; mensagem: string }[]; total: number }> {
+/** Resultado por processo do lote — `statusAnterior`/`statusNovo` presentes
+ *  quando o sync mudou o status (contagem de reaberturas/finalizações). */
+export interface ResultadoSyncLote {
+  id: string;
+  status: string;
+  mensagem: string;
+  statusAnterior?: string;
+  statusNovo?: string;
+}
+
+export async function syncBatch(ids: string[]): Promise<{
+  results: ResultadoSyncLote[];
+  total: number;
+  resumo?: { sincronizados: number; pulados: number; falhas: number; reabertos: number; finalizados: number };
+}> {
   return request(`/processos/sincronizar-lote`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

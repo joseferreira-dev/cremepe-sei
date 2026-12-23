@@ -91,4 +91,36 @@ describe("SyncPage — sincronizar-tudo (M8)", () => {
     expect(ids).toHaveLength(7);
     expect(new Set(ids).size).toBe(7);
   });
+
+  it("mensagem final conta reaberturas e finalizações do lote", async () => {
+    (syncBatch as any).mockImplementation((ids: string[]) =>
+      Promise.resolve({
+        // Transição ligada ao ID (não à posição): o lote quebra em sub-lotes
+        // de 5, e marcar por posição duplicaria as contagens.
+        results: ids.map((id) => {
+          if (id === "id0")
+            return { id, status: "success", mensagem: "ok", statusAnterior: "finalizado", statusNovo: "em_andamento" };
+          if (id === "id1")
+            return { id, status: "success", mensagem: "ok", statusAnterior: "em_andamento", statusNovo: "finalizado" };
+          return { id, status: "success", mensagem: "ok" };
+        }),
+        total: ids.length,
+      }),
+    );
+
+    render(
+      <MemoryRouter>
+        <DialogProvider>
+          <SyncPage user={user} />
+        </DialogProvider>
+      </MemoryRouter>,
+    );
+
+    const botao = await screen.findByRole("button", { name: /Sincronizar \(7\)/ });
+    fireEvent.click(botao);
+
+    await screen.findByText(
+      "Todos os processos filtrados foram sincronizados com sucesso. (1 reaberto(s), 1 finalizado(s))",
+    );
+  });
 });

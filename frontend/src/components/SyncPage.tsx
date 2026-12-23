@@ -122,6 +122,8 @@ export default function SyncPage({ user }: { user: User }) {
     let erros = 0;
     let pulados = 0;
     let sincronizados = 0;
+    let reabertos = 0;
+    let finalizadosNovos = 0;
     try {
       // Fase 1: coleta TODOS os ids com os filtros atuais ANTES de sincronizar.
       // Sincronizar durante a paginação mudaria o status das linhas (um
@@ -159,15 +161,24 @@ export default function SyncPage({ user }: { user: User }) {
           if (r.status === 'error') erros++;
           else if (r.status === 'skipped') pulados++;
           else sincronizados++;
+          // Transição de status (custo zero: vem do próprio sync)
+          if (r.statusAnterior && r.statusNovo && r.statusAnterior !== r.statusNovo) {
+            if (r.statusNovo === 'finalizado') finalizadosNovos++;
+            else reabertos++;
+          }
         }
         setSyncProgress({ done: sincronizados + pulados + erros, total: idsAlvo.length });
       }
+      const transicoes: string[] = [];
+      if (reabertos > 0) transicoes.push(`${reabertos} reaberto(s)`);
+      if (finalizadosNovos > 0) transicoes.push(`${finalizadosNovos} finalizado(s)`);
+      const detalhe = transicoes.length > 0 ? ` (${transicoes.join(', ')})` : '';
       const partes = [`${sincronizados} sincronizado(s)`];
       if (pulados > 0) partes.push(`${pulados} pulado(s)`);
       if (erros > 0) partes.push(`${erros} falha(s)`);
       const msg = erros === 0 && pulados === 0
-        ? 'Todos os processos filtrados foram sincronizados com sucesso.'
-        : `Sincronização concluída: ${partes.join(', ')}.`;
+        ? `Todos os processos filtrados foram sincronizados com sucesso.${detalhe}`
+        : `Sincronização concluída: ${partes.join(', ')}${detalhe}.`;
       dialog.success(msg);
       load();
     } catch (e: any) {

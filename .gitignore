@@ -25,6 +25,8 @@ backend/dist/
 backend/.env
 backend/uploads/
 backend/prisma/dev.db
+backend/prisma/dev.db-wal
+backend/prisma/dev.db-shm
 backend/prisma/baseline.db
 backend/server.log
 backend/server.log.err

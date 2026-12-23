@@ -32,7 +32,7 @@ vi.mock("../src/services/sei.js", async (importOriginal) => {
   };
 });
 
-import processesRouter from "../src/routes/processes.js";
+import processesRouter, { comFilaDeEscrita } from "../src/routes/processes.js";
 import { prisma } from "../src/db/prisma.js";
 import { consultarProcedimento, listarAndamentos, listarUnidades } from "../src/services/sei.js";
 
@@ -303,6 +303,129 @@ describe("Sincronização em 2 estágios + unidadeAtual como atalho", () => {
       id: "u-seate",
       sigla: "CREMEPE/SECRET. G./SEATE",
     });
+  });
+
+  it("lote: falha em um processo vira 'falha' contada e os demais seguem (200)", async () => {
+    // Reproduz o cenário do P1008 real: um update/consult explode no meio do
+    // Promise.all — antes, a exceção derrubava o lote INTEIRO (500 + batch
+    // abortado no frontend); agora vira status error contado.
+    vi.mocked(prisma.process.findUnique).mockImplementation(((args: any) =>
+      args.where.numeroSei
+        ? Promise.resolve(null)
+        : Promise.resolve({
+            ...procSync,
+            id: args.where.id,
+            numeroSei: args.where.id === "id-ruim" ? "26.17.000009999-9" : procSync.numeroSei,
+          })) as any);
+    vi.mocked(listarAndamentos).mockResolvedValue({ andamentos: [topoAndamento], completo: true } as any);
+    vi.mocked(consultarProcedimento).mockImplementation(((numero: string) =>
+      numero === "26.17.000009999-9"
+        ? Promise.reject(new Error("Falha simulada no SEI"))
+        : Promise.resolve(seiResposta())) as any);
+
+    const r = await request(app)
+      .post("/sincronizar-lote")
+      .set(auth())
+      .send({ ids: ["id-ruim", "id-bom"] });
+
+    expect(r.status).toBe(200);
+    expect(r.body.results).toHaveLength(2);
+    const ruim = r.body.results.find((x: any) => x.id === "id-ruim");
+    const bom = r.body.results.find((x: any) => x.id === "id-bom");
+    expect(ruim.status).toBe("error");
+    expect(ruim.mensagem).toContain("Falha simulada no SEI");
+    expect(bom.status).toBe("success");
+    expect(r.body.resumo).toMatchObject({
+      sincronizados: 1,
+      falhas: 1,
+      pulados: 0,
+      reabertos: 0,
+      finalizados: 0,
+    });
+  });
+
+  it("lote conta reaberturas (finalizado → em andamento) no resumo", async () => {
+    vi.mocked(prisma.process.findUnique).mockImplementation(((args: any) =>
+      args.where.numeroSei
+        ? Promise.resolve(null)
+        : Promise.resolve({ ...procSync, id: args.where.id, statusSistema: "finalizado" })) as any);
+    vi.mocked(listarAndamentos).mockResolvedValue({ andamentos: [topoAndamento], completo: true } as any);
+    // unidades abertas no SEI → não concluído → reabre (admin pode sync finalizado)
+
+    const r = await request(app)
+      .post("/sincronizar-lote")
+      .set(auth())
+      .send({ ids: ["id-a"] });
+
+    expect(r.status).toBe(200);
+    expect(r.body.resumo).toMatchObject({
+      sincronizados: 1,
+      pulados: 0,
+      falhas: 0,
+      reabertos: 1,
+      finalizados: 0,
+    });
+    expect(r.body.results[0]).toMatchObject({
+      statusAnterior: "finalizado",
+      statusNovo: "em_andamento",
+    });
+  });
+
+  it("lote conta finalizações (em andamento → finalizado)", async () => {
+    vi.mocked(prisma.process.findUnique).mockImplementation(((args: any) =>
+      args.where.numeroSei
+        ? Promise.resolve(null)
+        : Promise.resolve({ ...procSync, id: args.where.id })) as any);
+    vi.mocked(consultarProcedimento).mockResolvedValue(
+      seiResposta({
+        UnidadesProcedimentoAberto: [],
+        UltimoAndamento: {
+          Descricao: "Conclusão do processo na unidade",
+          DataHora: "01/01/2026 10:00:00",
+          Usuario: { Nome: "u" },
+          Unidade: { Sigla: "CREMEPE/BASE" },
+        },
+      }) as any,
+    );
+    vi.mocked(listarAndamentos).mockResolvedValue({
+      andamentos: [{ ...topoAndamento, Descricao: "Conclusão do processo na unidade" }],
+      completo: true,
+    } as any);
+
+    const r = await request(app)
+      .post("/sincronizar-lote")
+      .set(auth())
+      .send({ ids: ["id-a"] });
+
+    expect(r.status).toBe(200);
+    expect(r.body.resumo).toMatchObject({
+      sincronizados: 1,
+      pulados: 0,
+      falhas: 0,
+      reabertos: 0,
+      finalizados: 1,
+    });
+    expect(r.body.results[0]).toMatchObject({
+      statusAnterior: "em_andamento",
+      statusNovo: "finalizado",
+    });
+  });
+
+  it("comFilaDeEscrita mantém1 write em voo por vez (anti-P1008)", async () => {
+    let emVoo = 0;
+    let maxEmVoo = 0;
+    const ops = Array.from({ length: 8 }, (_, i) =>
+      comFilaDeEscrita(async () => {
+        emVoo++;
+        maxEmVoo = Math.max(maxEmVoo, emVoo);
+        await new Promise((r) => setTimeout(r, 3));
+        emVoo--;
+        return i;
+      }),
+    );
+    const resultados = await Promise.all(ops);
+    expect(maxEmVoo).toBe(1); // nunca dois writes simultâneos
+    expect(resultados).toEqual([0, 1, 2, 3, 4, 5, 6, 7]); // ordem preservada
   });
 });
 
